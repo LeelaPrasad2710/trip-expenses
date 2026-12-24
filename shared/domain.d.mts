@@ -9,6 +9,7 @@ export function totals(t:Trip):{spent:number;remaining:number;byCategory:Record<
 export function balances(t:Trip):Record<string,number>;
 export function settle(b:Record<string,number>):{from:string;to:string;amount:number}[];
 export function status(t:Trip):string;
+export function sortTrips(trips:readonly Trip[]):Trip[];
 export function newTrip(input?:Partial<Trip>):Trip;
 export function validateTrip(t:Trip):Trip;
 export function parseQuick(s:string,t:Trip):{description:string;amount:string;category:string};

@@ -1,0 +1,65 @@
+import {test,expect} from '@playwright/test';
+import {newTrip,today,allocate} from '../../shared/domain.mjs';
+
+function date(days:number){const d=new Date(today()+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10)}
+const portrait='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="120"><rect width="40" height="120" fill="#315b80"/></svg>');
+
+test('trip cards retain full amounts; current/upcoming before completed; mobile filters and portraits stay inside containers',async({page})=>{
+ const token=String(Date.now()),names=['Leela','Shree','Prashanth','Navya','Teddy','Shrey','Nandini V','Chethan'];
+ const created=[];
+ for(const [name,start,end] of [['Done',-10,-8],['Upcoming',1,3],['Ongoing',-1,1]] as const){
+  const trip=newTrip({id:'layout-'+name.toLowerCase()+'-'+token,name:'UI '+name+' '+token,location:'Wayanad',start:date(start),end:date(end),budget:11000000,members:names,handler:names[0]});
+  const amount=8904600;
+  trip.expenses=[{id:'test-expense-'+token,date:trip.start,description:'Villa stay',category:'Stay',method:'UPI',kind:'expense',amount,paid:{[names[0]]:amount},split:allocate(amount,Object.fromEntries(names.map(n=>[n,1])))}];
+  const result=await page.request.put('/api/trips/'+trip.id,{data:{trip,op:'layout-'+trip.id}});
+  expect(result.ok()).toBeTruthy();created.push(trip);
+ }
+ const future=created[1],current=created[2],target=current.id;
+ let contactRequests=0;
+ await page.route('**/api/trips/*/contacts',async route=>{
+  if(route.request().url().includes('/'+target+'/contacts')){
+   contactRequests++;await route.fulfill({json:names.map((member,i)=>({member,name:member,linked:true,photo:i===0?portrait:undefined}))});
+  }else await route.continue();
+ });
+ await page.setViewportSize({width:1500,height:900});
+ await page.goto('/');
+ await expect(page.getByRole('heading',{name:current.name,exact:true})).toBeVisible();
+ const order=await page.locator('.trip-card h2').allTextContents();
+ expect(order.indexOf(current.name)).toBeLessThan(order.indexOf(future.name));
+ expect(order.indexOf(future.name)).toBeLessThan(order.indexOf(created[0].name));
+ const checkCards=async()=>expect(await page.locator('.trip-card').evaluateAll(cards=>cards.every(card=>{
+  const outer=card.getBoundingClientRect(),elements=card.querySelectorAll('.trip-cost strong,.trip-cost b,.card-bottom .text-button,.trip-utilization small');
+  return [...elements].every(e=>{const b=e.getBoundingClientRect();return b.left>=outer.left-1&&b.right<=outer.right+1&&e.scrollWidth<=e.clientWidth+1});
+ }))).toBeTruthy();
+ await checkCards();
+ await page.getByRole('button',{name:'Open '+current.name,exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Expense history'})).toBeVisible();
+ await expect(page.locator('.detail-hero .avatar-image.is-loaded').first()).toBeVisible();
+ expect(await page.locator('.detail-hero .avatar-image.is-loaded').first().evaluate(img=>{
+  const frame=img.closest('.avatar')!.getBoundingClientRect(),photo=img.getBoundingClientRect();
+  return Math.abs(frame.width-frame.height)<=1&&photo.width<=frame.width&&photo.height<=frame.height&&getComputedStyle(img).objectFit==='cover'
+ })).toBeTruthy();
+ await page.getByRole('button',{name:'Members',exact:true}).click();
+ await expect(page.getByText('Linked account',{exact:false}).first()).toBeVisible();
+ await page.getByRole('button',{name:'Settlements',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Member balances',exact:true})).toBeVisible();
+ expect(contactRequests).toBe(1);
+ await page.getByRole('button',{name:'Expenses',exact:true}).click();
+ for(const width of [320,390,430]){
+  await page.setViewportSize({width,height:844});
+  await expect(page.getByRole('heading',{name:'Expense history'})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+  const all=page.locator('.expense-filters select');
+  expect(await all.count()).toBe(6);
+  expect(await all.evaluateAll(selects=>selects.every(el=>{const rect=el.getBoundingClientRect();return rect.width>=100&&rect.right<=innerWidth&&rect.height>=40&&!!el.closest('label')?.querySelector('span')?.textContent}))).toBeTruthy();
+  await page.getByLabel('Filter category').selectOption('Food');
+  await expect(page.getByLabel('Filter category')).toHaveValue('Food');
+  await page.getByRole('button',{name:'Clear',exact:true}).click();
+  await expect(page.getByLabel('Filter category')).toHaveValue('All categories');
+ }
+ await page.getByRole('button',{name:'All trips',exact:true}).click();
+ await checkCards();
+ await page.getByRole('button',{name:'Open '+current.name,exact:true}).click();
+ await expect(page.locator('.detail-hero .avatar-image.is-loaded').first()).toBeVisible();
+ expect(contactRequests).toBe(1);
+});

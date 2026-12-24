@@ -47,6 +47,16 @@ export function settle(b){
   return out;
 }
 export function status(t){return t.deleted?'Deleted':t.archived?'Archived':t.completed?'Completed':today()<t.start?'Upcoming':today()>t.end?'Completed':'Ongoing'}
+// Active trips first; upcoming by nearest start, closed trips by latest end.
+export function sortTrips(trips){
+ const rank={Ongoing:0,Upcoming:1,Completed:2,Archived:3,Deleted:4};
+ return [...trips].sort((a,b)=>{
+  const aStatus=status(a),bStatus=status(b),diff=rank[aStatus]-rank[bStatus];
+  if(diff)return diff;
+  return (aStatus==='Upcoming'?a.start.localeCompare(b.start):aStatus==='Ongoing'?a.end.localeCompare(b.end):b.end.localeCompare(a.end))||a.name.localeCompare(b.name)||a.id.localeCompare(b.id);
+ });
+}
+
 export function newTrip(input={}){return {id:id(),name:'',location:'',start:today(),end:today(),budget:0,currency:'INR',members:[],handler:'',categories:[...categories],options:{},categoryBudgets:{},expenses:[],payments:[],funds:[],checklist:[],itinerary:[],logs:[],archived:false,completed:false,deleted:false,approvalRequired:false,rev:0,...input}}
 const fail=m=>{throw new Error(m)};
 const date=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;

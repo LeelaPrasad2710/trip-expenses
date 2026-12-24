@@ -61,7 +61,7 @@ export function validateTrip(t){
   if(!t.categoryBudgets||Object.entries(t.categoryBudgets).some(([k,v])=>!t.categories.includes(k)||!nonnegative(v)))fail('Invalid category budget');
   if(!t.options||typeof t.options!=='object'||Array.isArray(t.options)||Object.entries(t.options).some(([k,v])=>!t.categories.includes(k)||!Array.isArray(v)||v.length>50||v.some(x=>!str(x,100))))fail('Invalid subcategories');
   if(['archived','completed','deleted','approvalRequired'].some(k=>typeof t[k]!=='boolean'))fail('Invalid trip status');
-  if(t.cover&&!str(t.cover,1500))fail('Invalid cover');
+  if(t.cover&&!(str(t.cover,1500)||typeof t.cover==='string'&&t.cover.length<=180000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(t.cover)))fail('Invalid cover');
   if(!uniqueId(t.expenses)||t.expenses.length>10000||!uniqueId(t.payments)||!uniqueId(t.funds)||!uniqueId(t.checklist)||!uniqueId(t.itinerary))fail('Invalid trip records');
   const validMap=(m,n)=>m&&typeof m==='object'&&!Array.isArray(m)&&Object.entries(m).every(([k,v])=>t.members.includes(k)&&nonnegative(v))&&sum(m)===n;
   for(const e of t.expenses){
@@ -70,6 +70,7 @@ export function validateTrip(t){
     if(e.recurrence&&(!['weekly','monthly'].includes(e.recurrence)||!date(e.nextDue)))fail('Invalid recurring schedule');
     if(e.splitMode&&!['equal','custom','percent','ratio'].includes(e.splitMode)||e.splitScope&&!['auto','manual'].includes(e.splitScope))fail('Invalid split metadata');
     if(e.note&&!str(e.note,2000))fail('Invalid note');
+    if(e.receiptMediaId&&!/^[a-zA-Z0-9_-]{1,100}$/.test(e.receiptMediaId))fail('Invalid original bill reference');
     if(e.receipt&&(!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(e.receipt)||e.receipt.length>750000))fail('Receipt must be a small JPG, PNG or WebP');
   }
   for(const task of t.checklist)if(!str(task.text,500)||typeof task.done!=='boolean')fail('Invalid checklist');

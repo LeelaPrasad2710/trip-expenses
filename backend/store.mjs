@@ -17,6 +17,9 @@ export async function openStore({demo,file=process.env.DATA_FILE||'data/demo.jso
    get:async key=>state[key]?structuredClone(state[key]):null,
    findInvite:async hash=>Object.values(state).find(r=>r.invites[hash])?.trip.id,
    mutate(key,fn){const task=queue.then(async()=>{const original=state[key]?structuredClone(state[key]):null;const next=await fn(original);const draft={...state};if(next===null)delete draft[key];else draft[key]=next;await fs.writeFile(file+'.tmp',JSON.stringify(draft),{mode:0o600});await fs.rename(file+'.tmp',file);state=draft;return structuredClone(next)});queue=task.catch(()=>{});return task;},
+   putMediaPreview:async(id,preview)=>{const d=file+'.previews';await fs.mkdir(d,{recursive:true});await fs.writeFile(path.join(d,id),preview,{mode:0o600})},
+   getMediaPreviews:async ids=>Object.fromEntries(await Promise.all(ids.map(async id=>[id,await fs.readFile(path.join(file+'.previews',id),'utf8').catch(()=>undefined)]))),
+   deleteMediaPreview:async id=>fs.rm(path.join(file+'.previews',id),{force:true}),
    ping:async()=>true,close:async()=>{}
   };
  }
@@ -27,7 +30,8 @@ export async function openStore({demo,file=process.env.DATA_FILE||'data/demo.jso
  await pool.query(`CREATE TABLE IF NOT EXISTS trip_workspace_v2 (id text PRIMARY KEY, record jsonb NOT NULL);
  CREATE INDEX IF NOT EXISTS workspace_acl_idx ON trip_workspace_v2 USING GIN ((record->'acl'));
  CREATE INDEX IF NOT EXISTS workspace_invite_idx ON trip_workspace_v2 USING GIN ((record->'invites'));
- CREATE TABLE IF NOT EXISTS trip_user_profiles (uid text PRIMARY KEY, profile jsonb NOT NULL);`);
+ CREATE TABLE IF NOT EXISTS trip_user_profiles (uid text PRIMARY KEY, profile jsonb NOT NULL);
+ CREATE TABLE IF NOT EXISTS trip_media_previews (id text PRIMARY KEY, preview text NOT NULL);`);
  return {
   list:async uid=>(await pool.query("SELECT record FROM trip_workspace_v2 WHERE record->'acl' ? $1",[uid])).rows.map(r=>r.record),
   getProfile:async uid=>(await pool.query('SELECT profile FROM trip_user_profiles WHERE uid=$1',[uid])).rows[0]?.profile||null,
@@ -36,6 +40,9 @@ export async function openStore({demo,file=process.env.DATA_FILE||'data/demo.jso
   get:async key=>(await pool.query('SELECT record FROM trip_workspace_v2 WHERE id=$1',[key])).rows[0]?.record||null,
   findInvite:async hash=>(await pool.query("SELECT id FROM trip_workspace_v2 WHERE record->'invites' ? $1",[hash])).rows[0]?.id,
   async mutate(key,fn){const c=await pool.connect();try{await c.query('BEGIN');await c.query('SELECT pg_advisory_xact_lock(hashtext($1))',[key]);const original=(await c.query('SELECT record FROM trip_workspace_v2 WHERE id=$1 FOR UPDATE',[key])).rows[0]?.record||null;const next=await fn(original);if(next===null)await c.query('DELETE FROM trip_workspace_v2 WHERE id=$1',[key]);else await c.query('INSERT INTO trip_workspace_v2(id,record) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET record=EXCLUDED.record',[key,JSON.stringify(next)]);await c.query('COMMIT');return next}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}},
+  putMediaPreview:async(id,preview)=>{await pool.query('INSERT INTO trip_media_previews(id,preview) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET preview=EXCLUDED.preview',[id,preview])},
+  getMediaPreviews:async ids=>Object.fromEntries((await pool.query('SELECT id,preview FROM trip_media_previews WHERE id=ANY($1::text[])',[ids])).rows.map(r=>[r.id,r.preview])),
+  deleteMediaPreview:async id=>{await pool.query('DELETE FROM trip_media_previews WHERE id=$1',[id])},
   ping:async()=>{await pool.query('SELECT 1');return true},close:()=>pool.end()
  };
 }

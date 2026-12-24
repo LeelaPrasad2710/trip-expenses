@@ -1,6 +1,7 @@
 // Invitation/account metadata lives alongside the trip, not in expense records.
 // Legacy names remain immutable keys for all historical splits and payments.
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
+import {today} from '../shared/domain.mjs';
 export const roles=['admin','contributor','viewer'];
 const modes=['new','existing','access'];
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status})};
@@ -70,7 +71,7 @@ export function redeemInvitation(record,user,hash,nickname){
   member=typeof nickname==='string'&&nickname.trim()?nickname.normalize('NFKC').trim().replace(/\s+/g,' '):safeName(user.name);
   if(!validName(member))fail(422,'Use a traveller name of 1–100 characters without commas or control characters');
   if(record.trip.members.some(m=>normalize(m)===normalize(member)))fail(409,'A traveller with this name already exists. Ask the owner to link the existing traveller, or use a distinct nickname if you are a different person.');
-  record.trip={...record.trip,members:[...record.trip.members,member]};
+  record.memberDates??={};set(record.memberDates,member,{from:today(),left:''});record.trip={...record.trip,members:[...record.trip.members,member]};
  }
  record.accounts??={};
  if(!existingRole)set(record.acl,user.uid,invite.role);

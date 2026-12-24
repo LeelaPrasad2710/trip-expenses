@@ -9,9 +9,10 @@ import {openStore} from './store.mjs';
 import {authenticate} from './auth.mjs';
 import {validateTrip} from '../shared/domain.mjs';
 import {roles as allowedRoles,hashToken,createInvitation,redeemInvitation,revokeInvitation,sharingState,ensureLinkedMembers,ownerProfile,revokeAccount} from './invitations.mjs';
+import {profileDefaults,validateProfile,profileForUser,contactsFor,timeline,assignDates,updateMember,linkOwner,resplitPlan,applyResplit,undoResplit,purgeTrip,cleanupDecision,recordPaymentProof,own} from './workspace-features.mjs';
 export const problem=(status,message)=>Object.assign(new Error(message),{status});
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-const publicTrip=(r,u)=>({...r.trip,role:r.acl[u]});
+const publicTrip=(r,u)=>({...r.trip,role:r.acl[u],memberDates:timeline(r),deletedAt:r.deletedAt,undoAvailable:r.lastResplit?.rev===r.trip.rev});
 const aclRole=(r,u)=>r&&Object.hasOwn(r.acl,u)?r.acl[u]:null;
 const knownFields=['id','name','location','start','end','budget','currency','members','handler','categories','options','categoryBudgets','expenses','payments','funds','checklist','itinerary','archived','completed','deleted','approvalRequired','cover','review','favorite'];
 const clean=t=>Object.fromEntries(knownFields.filter(k=>Object.hasOwn(t,k)).map(k=>[k,t[k]]));
@@ -33,7 +34,7 @@ function mutateTrip(record,input,user,op){
  if(old&&role!=='owner'&&t.deleted!==old.deleted)throw problem(403,'Only the trip owner can delete or restore a trip');
  if(!Array.isArray(t.expenses))throw problem(422,'Invalid expenses');
  if(old&&old.expenses.some(e=>!t.expenses.some(x=>x.id===e.id)))throw problem(422,'Use soft deletion to preserve expense history');
- if(old&&(old.archived||old.completed||old.deleted)&&!equal(t.expenses,old.expenses))throw problem(409,'Reopen or restore the trip before modifying expenses');
+ if(old&&(old.archived||old.completed||old.deleted)&&(!equal(t.expenses,old.expenses)||!equal(t.payments,old.payments)||!equal(t.funds,old.funds)))throw problem(409,'Reopen or restore the trip before modifying expenses or payments');
  t.expenses=t.expenses.map(e=>{
   const prev=old?.expenses.find(x=>x.id===e.id);
   if(prev?.locked&&!equal(e,prev)){
@@ -47,7 +48,7 @@ function mutateTrip(record,input,user,op){
  const added=t.expenses.filter(e=>!old?.expenses.some(x=>x.id===e.id)).length;
  const changedItems=old?t.expenses.filter(e=>old.expenses.some(x=>x.id===e.id&&!equal(x,e))):[];const addedItems=t.expenses.filter(e=>!old?.expenses.some(x=>x.id===e.id));const changed=changedItems.length;
  t.rev=(old?.rev||0)+1;t.logs=audit(t,!old?'Created trip':t.deleted!==old.deleted?(t.deleted?'Moved to recycle bin':'Restored trip'):added?('Added '+added+' expense(s): '+addedItems.map(e=>e.description).join(', ').slice(0,160)):changed?('Updated '+changed+' expense(s): '+changedItems.map(e=>e.description).join(', ').slice(0,160)):'Updated trip',user,old?.logs);
- return {trip:t,acl:record?.acl||{[user.uid]:'owner'},invites:record?.invites||{},accounts:record?.accounts||(record?{}:ownerProfile({trip:t},user)),ops:[...(record?.ops||[]),op].slice(-1000),...(record?.migration?{migration:record.migration}:{})};
+ return {...record,trip:t,memberDates:assignDates(record,t),deletedAt:t.deleted?(record?.deletedAt||Date.now()):undefined,acl:record?.acl||{[user.uid]:'owner'},invites:record?.invites||{},accounts:record?.accounts||(record?{}:ownerProfile({trip:t},user)),ops:[...(record?.ops||[]),op].slice(-1000),...(record?.migration?{migration:record.migration}:{})};
 }
 export async function start({port=Number(process.env.PORT||4000),demo=process.env.APP_MODE!=='production',file,authenticateUser=authenticate,host=demo?'127.0.0.1':'0.0.0.0'}={}){
  if(demo&&!['127.0.0.1','localhost','::1'].includes(host))throw Error('Demo may only bind to loopback');
@@ -85,16 +86,26 @@ export async function start({port=Number(process.env.PORT||4000),demo=process.en
    const u=await authenticateUser(req,demo);const key=u.uid+':'+req.socket.remoteAddress;const b=buckets.get(key)||{count:0,until:Date.now()+60000};if(b.until<Date.now()){b.count=0;b.until=Date.now()+60000}if(++b.count>240)throw problem(429,'Too many requests; try in a minute');buckets.set(key,b);
    const body=async()=>{if(!req.headers['content-type']?.includes('application/json'))throw problem(415,'Expected JSON');let chunks=[],size=0;for await(const chunk of req){size+=chunk.length;if(size>12*1024*1024)throw problem(413,'Request too large');chunks.push(chunk)}try{return JSON.parse(Buffer.concat(chunks).toString())}catch{throw problem(400,'Invalid JSON')}};
    if(route==='/api/me'&&req.method==='GET')return send(200,{...u,demo});
-   if(route==='/api/trips'&&req.method==='GET')return send(200,(await store.list(u.uid)).map(r=>publicTrip(r,u.uid)));
+   if(route==='/api/profile'&&req.method==='GET'){const p=await store.getProfile(u.uid);return send(200,{...profileDefaults(u),...p,googlePhoto:profileDefaults(u).googlePhoto||p?.googlePhoto||''})}
+   if(route==='/api/profile'&&req.method==='PUT'){const input=await body();const previous=await store.getProfile(u.uid);const p=validateProfile(input,u,previous);return send(200,await store.setProfile(u.uid,p))}
+   if(route==='/api/trips'&&req.method==='GET'){let rows=await store.list(u.uid);const p=await store.getProfile(u.uid);if(p?.retentionDays){for(const row of rows.filter(r=>aclRole(r,u.uid)==='owner'&&r.trip.deleted))await store.mutate(row.trip.id,r=>cleanupDecision(r,u,p.retentionDays));rows=await store.list(u.uid)}return send(200,rows.map(r=>publicTrip(r,u.uid)))}
+   if(route==='/api/recycle-bin/empty'&&req.method==='POST'){const input=await body();if(input?.confirm!=='DELETE')throw problem(422,'Type DELETE to confirm');const rows=await store.list(u.uid);const removed=[];for(const row of rows.filter(r=>aclRole(r,u.uid)==='owner'&&r.trip.deleted)){const result=await store.mutate(row.trip.id,r=>r&&aclRole(r,u.uid)==='owner'&&r.trip.deleted?purgeTrip(r,u,input.confirm):r);if(result===null)removed.push(row.trip.id)}return send(200,{removed})}
+
    if(route==='/api/join'&&req.method==='POST'){
     const input=await body();if(!input||typeof input!=='object'||Array.isArray(input))throw problem(400,'Invalid invitation request');const {token,nickname}=input;if(typeof token!=='string'||!token||token.length>128)throw problem(400,'Invalid invitation');const hash=hashToken(token),tripId=await store.findInvite(hash);if(!tripId)throw problem(404,'Invitation expired or invalid');
-    const r=await store.mutate(tripId,r=>{const updated=redeemInvitation(r,u,hash,nickname);validate(updated.trip);return updated});return send(200,publicTrip(r,u.uid));
+    const actor=profileForUser(u,await store.getProfile(u.uid));const r=await store.mutate(tripId,r=>{const updated=redeemInvitation(r,actor,hash,nickname);validate(updated.trip);return updated});return send(200,publicTrip(r,u.uid));
    }
-   const m=route.match(/^\/api\/trips\/([a-zA-Z0-9_-]{1,100})(?:\/(invite|access|sharing))?$/);
+   const m=route.match(/^\/api\/trips\/([a-zA-Z0-9_-]{1,100})(?:\/(invite|access|sharing|contacts|members|resplit|purge|payment-proof))?$/);
    if(m){const [,tripId,action]=m;
     if(!action&&req.method==='GET'){const r=await store.get(tripId);if(!aclRole(r,u.uid))throw problem(404,'Trip not found');return send(200,publicTrip(r,u.uid))}
-    if(!action&&req.method==='PUT'){const {trip,op}=await body();if(!trip||trip.id!==tripId||typeof op!=='string'||op.length>100||!op)throw problem(400,'Invalid operation');const r=await store.mutate(tripId,r=>{if(r&&!aclRole(r,u.uid))throw problem(404,'Trip not found');return mutateTrip(r,trip,u,op)});return send(200,publicTrip(r,u.uid))}
-    if(action==='sharing'&&req.method==='GET'){return send(200,sharingState(await store.get(tripId),u))}
+    if(!action&&req.method==='PUT'){const {trip,op}=await body();if(!trip||trip.id!==tripId||typeof op!=='string'||op.length>100||!op)throw problem(400,'Invalid operation');const actor=profileForUser(u,await store.getProfile(u.uid));const r=await store.mutate(tripId,r=>{if(r&&!aclRole(r,u.uid))throw problem(404,'Trip not found');return mutateTrip(r,trip,actor,op)});return send(200,publicTrip(r,u.uid))}
+    if(action==='contacts'&&req.method==='GET'){const r=await store.get(tripId);if(!aclRole(r,u.uid)||r.trip.deleted)throw problem(404,'Trip not found');return send(200,contactsFor(r,u.uid,await store.getProfiles(Object.keys(r.acl))))}
+    if(action==='sharing'&&req.method==='GET'){const r=await store.get(tripId),state=sharingState(r,u),profiles=await store.getProfiles(Object.keys(r.acl));state.accounts=state.accounts.map(a=>{const p=own(profiles,a.uid);return {...a,name:p?.nickname||a.name,photo:p?.sharePhoto||a.uid===u.uid?p?.photo||p?.googlePhoto||a.photo:undefined}});return send(200,state)}
+    if(action==='members'&&req.method==='POST'){const input=await body();if(!input||typeof input!=='object')throw problem(422,'Invalid member request');const actor=profileForUser(u,await store.getProfile(u.uid));const r=await store.mutate(tripId,r=>input.action==='linkOwner'?linkOwner(r,actor,input):updateMember(r,actor,input));return send(200,publicTrip(r,u.uid))}
+    if(action==='resplit'&&req.method==='POST'){const input=await body();if(!input||typeof input!=='object')throw problem(422,'Invalid resplit');if(input.action==='preview'){const r=await store.get(tripId);return send(200,resplitPlan(r,u,input).preview)}const r=await store.mutate(tripId,r=>input.action==='apply'?applyResplit(r,u,input):input.action==='undo'?undoResplit(r,u,input):(()=>{throw problem(422,'Unknown resplit action')})());return send(200,publicTrip(r,u.uid))}
+    if(action==='purge'&&req.method==='POST'){const input=await body();await store.mutate(tripId,r=>purgeTrip(r,u,input?.confirm));return send(200,{removed:[tripId]})}
+    if(action==='payment-proof'&&req.method==='POST'){const input=await body();if(!input||typeof input!=='object')throw problem(422,'Invalid payment proof');const r=await store.mutate(tripId,r=>recordPaymentProof(r,u,input));return send(200,publicTrip(r,u.uid))}
+
     if(action==='invite'&&req.method==='POST'){const input=await body();if(!input||typeof input!=='object'||Array.isArray(input))throw problem(400,'Invalid invitation request');if(input.revokeId!==undefined){await store.mutate(tripId,r=>revokeInvitation(r,u,input.revokeId));return send(200,{ok:true})}let result;await store.mutate(tripId,r=>{result=createInvitation(r,u,input);return r});return send(201,result);}
     if(action==='access'&&req.method==='GET'){const r=await store.get(tripId);if(aclRole(r,u.uid)!=='owner')throw problem(403,'Only owner');return send(200,r.acl)}
     if(action==='access'&&req.method==='POST'){const {uid,role}=await body();await store.mutate(tripId,r=>{if(aclRole(r,u.uid)!=='owner'||uid===u.uid||!Object.hasOwn(r.acl,uid))throw problem(403,'Cannot change access');if(role===null)revokeAccount(r,uid);else if(allowedRoles.includes(role))r.acl[uid]=role;else throw problem(422,'Invalid role');return r});return send(200,{ok:true})}

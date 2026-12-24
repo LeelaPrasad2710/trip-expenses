@@ -17,6 +17,7 @@ export function allocate(amount, weights) {
   for(let i=0;i<rem;i++) parts[i%parts.length].n++;
   return Object.fromEntries(parts.map(p=>[p.k,p.n]));
 }
+export function activeMembers(t,date=today()){return t.members.filter(m=>{const d=t.memberDates&&Object.hasOwn(t.memberDates,m)?t.memberDates[m]:{from:t.start,left:''};const effective=date<t.start?t.start:date;return d.from<=effective&&(!d.left||effective<d.left)})}
 export function activeExpenses(t){return t.expenses.filter(e=>!e.deleted&&!e.draft&&(!t.approvalRequired||e.approved));}
 export function totals(t){
   const ex=activeExpenses(t), byCategory={}, byDate={}, byMethod={}, byMember={};
@@ -67,12 +68,13 @@ export function validateTrip(t){
     if(!positive(e.amount)||!date(e.date)||!str(e.description,500)||!e.description.trim()||!t.categories.includes(e.category)||!methods.includes(e.method)||!['expense','refund'].includes(e.kind)||!validMap(e.split,e.amount)||!validMap(e.paid,e.amount))fail('Expense amount, date, member split and paid amount must be valid and match');
     if(e.comments&&(!Array.isArray(e.comments)||e.comments.length>200||e.comments.some(c=>!str(c.text,1000)||!str(c.by,128)||!str(c.time,100))))fail('Invalid comments');
     if(e.recurrence&&(!['weekly','monthly'].includes(e.recurrence)||!date(e.nextDue)))fail('Invalid recurring schedule');
+    if(e.splitMode&&!['equal','custom','percent','ratio'].includes(e.splitMode)||e.splitScope&&!['auto','manual'].includes(e.splitScope))fail('Invalid split metadata');
     if(e.note&&!str(e.note,2000))fail('Invalid note');
     if(e.receipt&&(!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(e.receipt)||e.receipt.length>750000))fail('Receipt must be a small JPG, PNG or WebP');
   }
   for(const task of t.checklist)if(!str(task.text,500)||typeof task.done!=='boolean')fail('Invalid checklist');
   for(const item of t.itinerary)if(!str(item.text,500)||!date(item.date)||!nonnegative(item.estimate))fail('Invalid itinerary');
-  for(const p of [...t.payments,...t.funds])if(!positive(p.amount)||!t.members.includes(p.from)||!t.members.includes(p.to)||p.from===p.to||!date(p.date)||typeof p.confirmed!=='boolean')fail('Invalid payment');
+  for(const p of [...t.payments,...t.funds]){if(!positive(p.amount)||!t.members.includes(p.from)||!t.members.includes(p.to)||p.from===p.to||!date(p.date)||typeof p.confirmed!=='boolean')fail('Invalid payment');if(p.reference&&!str(p.reference,100)||p.proof&&(!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p.proof)||p.proof.length>500000))fail('Invalid payment proof');}
   return t;
 }
 export function parseQuick(s,t){

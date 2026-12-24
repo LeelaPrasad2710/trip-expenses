@@ -10,7 +10,7 @@ test('local API: CRUD, journal, role guarding, validation, CORS, conflicts, pers
  r=await req('/trips/'+t.id,'PUT',{trip:{...current,expenses:[valid]},op:id()});assert.equal(r.status,200);assert.equal(r.data.expenses[0].createdBy,'local-demo');assert.equal(r.data.logs.length,2);
  r=await req('/trips/'+t.id,'PUT',{trip:{...r.data,expenses:[{...r.data.expenses[0],deleted:true}]},op:id()});assert.equal(r.data.expenses[0].deleted,true);
  r=await req('/trips/'+t.id,'PUT',{trip:{...r.data,expenses:[{...r.data.expenses[0],deleted:false}]},op:id()});assert.equal(r.data.expenses[0].deleted,false);
- const invitation=await req('/trips/'+t.id+'/invite','POST',{role:'viewer'});assert.equal(invitation.status,201);assert.equal((await req('/join','POST',{token:invitation.data.token})).status,200);assert.equal((await req('/join','POST',{token:invitation.data.token})).status,404);
+ const invitation=await req('/trips/'+t.id+'/invite','POST',{role:'viewer'});assert.equal(invitation.status,201);assert.equal((await req('/join','POST',{token:invitation.data.token})).status,409);assert.equal((await req('/trips/'+t.id+'/sharing')).data.invitations.length,1);
  await app.close();app=await start({demo:true,port:0,file});assert.equal((await req('/trips/'+t.id)).data.expenses.length,1);
  assert.equal((await req('/trips/not-found')).status,404);
  }finally{await app.close();await fs.rm(dir,{recursive:true,force:true})}

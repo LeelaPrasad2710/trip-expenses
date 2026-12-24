@@ -25,5 +25,6 @@ export function useWorkspace(uid:string){
  useEffect(()=>{void refresh();const online=()=>{setOnline(true);void refresh()};const offline=()=>setOnline(false);const tick=()=>{if(document.visibilityState==='visible'&&!document.querySelector('dialog[open]'))void refresh()};window.addEventListener('online',online);window.addEventListener('offline',offline);const timer=setInterval(tick,25000);return()=>{clearInterval(timer);window.removeEventListener('online',online);window.removeEventListener('offline',offline)}},[refresh]);
  const save=useCallback((trip:Trip)=>{const {trips,queue}=state.current;const next=trips.some(t=>t.id===trip.id)?trips.map(t=>t.id===trip.id?trip:t):[trip,...trips];update(next,enqueue(queue,trip));if(navigator.onLine)void refresh()},[refresh,update]);
  const discardPending=async()=>{if(!window.confirm('Discard all pending local changes? Export a JSON backup first if needed.'))return;try{const remote=await api<Trip[]>('/trips');update(remote,[]);setMessage('');setConflict(false);setOnline(true)}catch(e){setMessage((e as Error).message)}};
- return {trips,queue,loading,online,message,syncing,conflict,save,refresh,discardPending};
+ const acceptJoined=(trip:Trip)=>{const {trips,queue}=state.current;if(!queue.some(p=>p.trip.id===trip.id))update([...trips.filter(t=>t.id!==trip.id),trip],queue)};
+ return {trips,queue,loading,online,message,syncing,conflict,save,refresh,discardPending,acceptJoined};
 }

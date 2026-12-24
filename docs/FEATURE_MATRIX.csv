@@ -1,0 +1,221 @@
+﻿Original number,Status,Improvement,Implementation / limitation
+1,Partial / needs validation,Backend sleep mitigation,Cache pending data and show offline state; actual host plan unchanged.
+2,Implemented,Page lazy loading,"Trip detail, analytics and settlements split into dynamic chunks."
+3,Alternative implementation,React Query caching,Custom persistent trip cache and request coordination rather than React Query.
+4,Implemented,Reduce repeated API calls,"Single workspace request, guarded refresh and polling."
+5,Implemented,Heavy library lazy loading,"PDF, Excel, OCR and QR are dynamically loaded."
+6,Implemented,Skeleton loading,"Dashboard, trip page and authentication loading states."
+7,Implemented,Reduce bundle and dependencies,Removed dead UI libraries; updated audited dependencies.
+8,Partial / needs validation,Prefetch/background fetch,Visible-page polling and production service-worker precache.
+9,Partial / needs validation,Database indexes,JSONB ACL and invite indexes; expense-level indexing awaits normalized schema.
+10,Partial / needs validation,Pagination,Expense and log pagination in client; server whole-trip sync.
+11,Implemented,Connection pooling,"Bounded Postgres pool, timeout and recovery."
+12,Implemented,Response compression,Gzip on eligible responses.
+13,Implemented,Automatic reconnection,"Online event, retry controls and visible-page poll."
+14,Implemented,Optimistic updates,Local queue with visible pending state.
+15,Partial / needs validation,Performance monitoring,Health/readiness and structured failure logs; external metrics not configured.
+16,Implemented,Firebase token verification,"JWT signature, expiry, issuer and audience verification; live accounts untested."
+17,Implemented,Protect other users' trips,"Server ACL, hidden unauthorized IDs."
+18,Implemented,Remove credential logging,Connection strings never printed.
+19,Partial / needs validation,Secure environment and rotate,New ZIP excludes secrets/history; user must rotate and clean old repository.
+20,Implemented,Restrict CORS,Exact production origin and loopback demo.
+21,Implemented,Rate limit/security headers,"Per-user in-process rate limit, HSTS and content headers; distributed limits later."
+22,Implemented,API request validation,"Shared validation, body size and ID checks."
+23,Implemented,Trip roles,Owner/admin/contributor/viewer ACL.
+24,Implemented,Ownership integrity,Server assigns creator and restricts contributor edits.
+25,Partial / needs validation,Session handling,Firebase session restore and fresh ID tokens; revocation lookup not implemented.
+26,Implemented,Redact production logs,No raw request payload / expense data logged to console.
+27,Implemented,Dependency security audit,"Updated packages, final audit included."
+28,Implemented,Atomic trip/expense deletion,Soft deletes within transactional trip record.
+29,Implemented,Atomic expense and activity save,Journal and expense persisted together.
+30,Implemented,Duplicate submit protection,Client save guard plus server idempotent operation key.
+31,Implemented,Auth refresh loading,Wait for Firebase auth initialization.
+32,Alternative implementation,Backend trip IDs,Cryptographic UUID created client-side for offline safety; server uniqueness/conflict enforced.
+33,Implemented,Centralized API error handling,Consistent JSON errors.
+34,Implemented,Safe retries,Persistent pending queue and idempotency.
+35,Implemented,Unsaved draft recovery,Device-local draft text and queued saves.
+36,Partial / needs validation,Automatic backup/recovery,Private backup/restore commands; external schedules not installed.
+37,Implemented,Recycle bin,Trip and expense soft deletion.
+38,Implemented,Expense undo,Undo last soft deletion.
+39,Implemented,Decimal rounding,"Integer minor-unit allocation, tested."
+40,Implemented,Validate split totals,Both paid and split sums must match.
+41,Implemented,Concurrent editing,Optimistic version conflict detection.
+42,Implemented,IST/date consistency,"Date-only fields, India-local today, timestamps ISO."
+43,Implemented,Modern UI redesign,New TripLedger dashboard and workflows.
+44,Implemented,Mobile-first UI,"Responsive navigation, forms and scrollable expense table."
+45,Implemented,Personalized home,Per-user greeting and trip summary.
+46,Implemented,Mobile bottom navigation,"Home, trips, analytics, settings, new trip."
+47,Implemented,Desktop collapsible nav,Sidebar toggle.
+48,Partial / needs validation,Floating quick add,Prominent Add expense button within trip; not global floating.
+49,Implemented,Light/dark/system,Persisted appearance setting.
+50,Implemented,Trip cards,"Progress, members, dates, cover."
+51,Implemented,Expense form redesign,"Quick parser, defaults, organized sections."
+52,Implemented,Mobile expense entry,Mobile full-width bottom dialog.
+53,Implemented,Lightweight transitions,"CSS transitions, reduced motion respected."
+54,Implemented,Category colors/icons,Category-specific icons and colors.
+55,Implemented,Empty states,Actionable trip and expense states.
+56,Implemented,Consistent typography,"Shared design tokens, types and spacing."
+57,Implemented,Welcome/profile,Name and workspace mode shown.
+58,Implemented,Activity timeline,Recent activity + paged trip history.
+59,Partial / needs validation,Accessibility,"Keyboard focus, labels and dialog; formal accessibility audit pending."
+60,Implemented,Global search,Trip name/destination/member/expense description.
+61,Implemented,Trip wizard,Three steps with validation.
+62,Implemented,Duplicate trip,Copy settings/members without transactions.
+63,Partial / needs validation,Trip templates,"Family, couple, friends and office presets; further templating optional."
+64,Implemented,Trip cover/destination,Optional HTTPS image URL and destination.
+65,Implemented,Status classification,"Upcoming, ongoing, completed, archive."
+66,Implemented,Archive,Soft archive without deleting.
+67,Partial / needs validation,Member invites,Expiring sign-in invitation links; email delivery manual.
+68,Implemented,Guest members,Named travellers need no account to be included in splits.
+69,Implemented,Privacy/sharing,Trip ACL and expiring invites.
+70,Implemented,Category budgets,Per-category amounts.
+71,Implemented,Itinerary,"Date, activity and estimate."
+72,Implemented,Checklist,"Add, toggle and remove tasks."
+73,Implemented,Estimated expense,Per-itinerary estimates.
+74,Implemented,Budget vs actual,Utilization and category budget comparison.
+75,Partial / needs validation,Completion workflow,"Complete/reopen, settlement screen; final sign-off not enforced."
+76,Partial / needs validation,Chat-to-add,Rule-based descriptions/amount/category; not conversational AI.
+77,Implemented,Voice entry,"Browser speech recognition, capability/permission dependent."
+78,Partial / needs validation,Receipt OCR,Lazy OCR total extraction; external language assets and OCR accuracy untested.
+79,Implemented,Receipt attachments,"Compressed image, preview and export."
+80,Implemented,Category suggestions,Rule-based keyword classification.
+81,Implemented,Remember preferences,"Previous expense method, category, location."
+82,Implemented,Repeat expense,Copy into new editable record.
+83,Implemented,Bulk entry,Pipe-delimited lines.
+84,Implemented,Excel/CSV import,Bounded first-sheet XLSX and CSV importer.
+85,Implemented,Amount calculator,Simple left-to-right arithmetic.
+86,Implemented,Date/defaults,Current IST date and recent preferences.
+87,Implemented,Favorites,Mark and repeat expense templates.
+88,Implemented,Payment methods,"Cash, UPI, card, bank transfer, other."
+89,Implemented,Multiple payers,Exact custom paid amounts.
+90,Implemented,Personal expenses,Select one member.
+91,Partial / needs validation,Advances/deposits/refunds,Refunds and fund contributions; deposits treated as expense when recorded.
+92,Partial / needs validation,Recurring expenses,"Weekly/monthly due schedule; manual Record due action, no unattended scheduler."
+93,Implemented,Duplicate warning,"Same date, description and amount."
+94,Implemented,Drafts,Draft record and local incomplete text.
+95,Implemented,Location,User-approved coordinates.
+96,Implemented,Settlement workflow,Balances and suggested transfers.
+97,Implemented,Who owes whom,Exact paid-minus-share ledger.
+98,Partial / needs validation,Minimize transactions,Greedy simplification; not guaranteed global optimum.
+99,Implemented,Equal/selected split,Select any subset.
+100,Implemented,Percentage split,Validated 100% total.
+101,Implemented,Ratio split,Weighted allocation.
+102,Implemented,Custom amount,Exact validation and balance.
+103,Partial / needs validation,Family/couple split,Select members or ratio; no named subgroup management.
+104,Implemented,Common fund,Separate contribution ledger.
+105,Partial / needs validation,Money handler tracking,Fund receipts/outflows; automatic cash reconciliation not implemented.
+106,Implemented,Individual balances,Contributions and outstanding amounts.
+107,Implemented,Partial/complete settlements,Amounts and confirmation.
+108,Implemented,UPI link/QR,Recipient and amount supplied by user; no payment processing.
+109,Partial / needs validation,Payment receipt confirmation,Admin records confirmation; no verified recipient-account identity/bank verification.
+110,Implemented,WhatsApp settlement summary,Individual reminders and full summary.
+111,Partial / needs validation,Lock settled expense,"Manual lock and explicit unlock, not automatic."
+112,Implemented,Multiple currencies,Base currency and manually supplied conversion rate.
+113,Implemented,Trip dashboard,Trip analytics view and totals.
+114,Implemented,Budget/spent/remaining,Prominent summary and settlement view.
+115,Implemented,Category donut,"Positive category values, legend and total."
+116,Implemented,Day-wise spend,Daily bars.
+117,Implemented,Member DNA,Category x member table.
+118,Implemented,Member comparison,Spending bars.
+119,Implemented,Budget utilization,Progress and alerts.
+120,Implemented,Payment method breakdown,Payment method bars.
+121,Partial / needs validation,Highest/lowest category,Sorted bars; no explicit highest/lowest KPI.
+122,Implemented,Average per person/day,Per member and planned day.
+123,Partial / needs validation,Destination comparisons,Trip comparison displays destination; no destination aggregation.
+124,Implemented,Previous trip comparison,Base-currency trip comparison.
+125,Implemented,Monthly/quarterly/yearly,Overview period filters.
+126,Implemented,Projected spend,Simple daily-run-rate estimate.
+127,Implemented,Overspending warning,80% and over-budget messages.
+128,Partial / needs validation,Personal spending insights,"Basic totals, projection and alerts; no individualized ML."
+129,Implemented,All-trip dashboard,Currency-grouped workspace overview.
+130,Implemented,Expense search,Description/category/location/subcategory.
+131,Implemented,Date filters,From/to.
+132,Implemented,Member filter,Paid or split member.
+133,Implemented,Category/payment filters,Category and payment methods.
+134,Partial / needs validation,Settled/unsettled filters,Active/draft/pending/deleted; expense-level settlement mapping not modeled.
+135,Implemented,Sort,Date and amount sorting; grouping by payer.
+136,Implemented,Bulk select/edit,"Select visible, change category."
+137,Implemented,Bulk delete/recovery,Soft delete selected.
+138,Partial / needs validation,Grouped views,Sort current page by date/category/payer; no full group sections.
+139,Implemented,Saved filter,Save/load device-local combination.
+140,Partial / needs validation,Modification history,Atomic action/actor/time and affected descriptions; not field-by-field diffs.
+141,Implemented,PDF reports,"Branded PDF, category chart, member/settlement pages."
+142,Implemented,Excel summary,Multi-sheet native XLSX report.
+143,Implemented,Individual statements,Member-filtered PDF.
+144,Implemented,Settlement report,PDF member balances and suggested transfers.
+145,Implemented,Day/category reports,Separate XLSX sheets.
+146,Implemented,Filtered exports,Filtered expense rows; overview totals full trip.
+147,Implemented,WhatsApp share,User-initiated summary.
+148,Partial / needs validation,Read-only links,Viewer invitation requires sign-in; no anonymous public links.
+149,Implemented,Printable view,Print expense view or PDF.
+150,Implemented,JSON backup/restore,"Import as separate new copies, backend private backup."
+151,Implemented,Receipt attachments export,ZIP of attached receipts.
+152,Implemented,PWA,"Manifest, service worker, build asset precache."
+153,Partial / needs validation,Install across platforms,Browser install support; actual iOS device untested.
+154,Implemented,Offline record,Local queue works with network disconnected.
+155,Implemented,Auto sync,On online event and poll.
+156,Implemented,Cached trips,Local per-user snapshot.
+157,Implemented,Connectivity indicator,Synced/offline/pending status.
+158,Implemented,Camera capture,File input with environment camera hint.
+159,Implemented,Native sharing,"Web Share where available, fallback copy."
+160,Pending external / not implemented,Push notifications,"Requires Web Push service, subscriptions and keys."
+161,Implemented,Pending sync status,Count and conflict actions.
+162,Partial / needs validation,Resume state,Persistent drafts and cache; selected tab not restored on app restart.
+163,Partial / needs validation,New expense notifications,"In-app activity polling, no remote push."
+164,Partial / needs validation,Edit/delete notifications,"In-app activity, no remote push."
+165,Partial / needs validation,Payment reminders,"Manual WhatsApp, no automated scheduler."
+166,Implemented,Budget warnings,Thresholds and in-app notification badge.
+167,Alternative implementation,Real-time updates,25-second visible polling instead of WebSocket.
+168,Implemented,Notification center,Budget alerts and recent activity.
+169,Partial / needs validation,Expense comments,Authorized expense owners/admin can comment; no independent comment role.
+170,Implemented,Approval,Admin approval controls.
+171,Partial / needs validation,Notification preference,Budget badge toggle; no channel preferences.
+172,Partial / needs validation,Daily summary,Day-wise report/chart; scheduled delivery not active.
+173,Implemented,Refactor large component,"Separated expense editor, trip editor, details, analytics, settlement, reports."
+174,Implemented,Separate business logic,Shared domain and API modules.
+175,Implemented,Centralized client API,Guarded fetch and token provider.
+176,Implemented,React hooks,Workspace cache and auth lifecycle.
+177,Implemented,Typed models,Strict interfaces for Trip/Expense/Payment.
+178,Implemented,Strict TypeScript,"Strict compiler, passed typecheck."
+179,Implemented,Remove dead code,Retired legacy pages and boilerplate.
+180,Implemented,Remove Lovable,Removed development dependency/branding.
+181,Implemented,Folders,"Modular layout, tests, scripts, docs."
+182,Partial / needs validation,Backend layers,Store/auth/domain separated; Node HTTP routing in one module.
+183,Implemented,Migrations,New table bootstrap and legacy dry-run migration script.
+184,Partial / needs validation,Schema constraints,Primary key and validation; JSONB record not normalized foreign keys.
+185,Partial / needs validation,Normalized data design,Document with explicit members/payments; normalization pending for scale.
+186,Alternative implementation,Zod validation,Shared hand-written validation (no unused Zod dependency).
+187,Implemented,Error boundary,Reload recovery on render crash.
+188,Implemented,API response/status,Structured status and JSON.
+189,Partial / needs validation,Structured logging,Sanitized failure events; external log aggregator not connected.
+190,Implemented,API documentation,API.md and OpenAPI spec; no hosted Swagger UI.
+191,Implemented,Environments,Example env and safe local mode.
+192,Partial / needs validation,Lint/Prettier,Strict typecheck is lint script; full format/lint rules pending.
+193,Partial / needs validation,Consolidate hosting,One-origin architecture; live hosting unchanged.
+194,Partial / needs validation,Serverless evaluation,Deployment document; serverless conversion not executed.
+195,Pending external / not implemented,Always-on hosting,"Needs provider plan/approval, not purchased."
+196,Partial / needs validation,Health checks,Endpoints ready; host monitoring not configured.
+197,Implemented,Health API,Liveness and readiness.
+198,Implemented,Cold start state,Skeleton plus connection/retry notice.
+199,Implemented,Cache while backend starts,Previously loaded data visible.
+200,Implemented,Backend startup optimization,"Minimal process, bounded pool and static SPA."
+201,Implemented,DB timeout/recovery,Pool config and readiness.
+202,Implemented,Refresh routing,SPA fallback for routes.
+203,Partial / needs validation,Auto deployment,GitHub CI tests; provider deployment not connected.
+204,Implemented,Separate environments,Demo/test temporary data versus production config.
+205,Pending external / not implemented,Uptime monitoring alerts,External monitor not connected.
+206,Partial / needs validation,Hosting cost,Local zero hosting charges; production choices documented.
+207,Implemented,Calculation tests,"Unit tests rounding, refund and balances."
+208,Implemented,Playwright E2E,"Desktop, mobile, offline sync, exports."
+209,Implemented,API automation,Node built-in test runner and local API.
+210,Partial / needs validation,Unauthorized access tests,"Missing Firebase token, bad origin, local-only; live multi-account role tests pending."
+211,Implemented,Responsive test,Desktop/mobile Chromium checks and screenshot inspection.
+212,Implemented,Simultaneous writes,Stale revision and idempotent replay tests.
+213,Implemented,Offline sync test,Browser offline queue recovered on online event.
+214,Partial / needs validation,Database failures,No live PostgreSQL failure/restore test; temporary local data tests only.
+215,Partial / needs validation,Report accuracy tests,Browser downloads verified; not exhaustive Excel/PDF cell accuracy.
+216,Pending external / not implemented,Lighthouse,Build sizes measured; Lighthouse score not run.
+217,Implemented,Regression testing,Test commands and CI config.
+218,Partial / needs validation,Migration/restore tests,Dry-run tools and local persistence; actual legacy DB schema unverified.
+219,Implemented,GitHub Actions,"CI workflow includes typecheck, build, audit, E2E."
+220,Implemented,Production build/audit,Local compiled assets and dependency audit.

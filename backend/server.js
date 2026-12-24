@@ -1,41 +1,107 @@
-import express from "express";
-import cors from "cors";
-import bodyParser from "body-parser";
-import tripRoutes from "./routes/trips.js";
-import expensesRouter from "./routes/expenses.js";
-import { pool } from "./db.js";
-import dotenv from "dotenv";
-import logsRouter from "./routes/logs.js";
-
-dotenv.config();
-console.log("🔍 DATABASE_URL:", process.env.DATABASE_URL);
-
-try {
-  const url = new URL(process.env.DATABASE_URL);
-  console.log("🔍 Host:", url.hostname);
-  console.log("🔍 SSL Mode:", url.searchParams.get("sslmode"));
-} catch (err) {
-  console.error("❌ Invalid DATABASE_URL format:", err.message);
+import 'dotenv/config';
+import http from 'node:http';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createHash,randomBytes,randomUUID} from 'node:crypto';
+import {gzipSync} from 'node:zlib';
+import {openStore} from './store.mjs';
+import {authenticate} from './auth.mjs';
+import {validateTrip} from '../shared/domain.mjs';
+export const problem=(status,message)=>Object.assign(new Error(message),{status});
+const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const digest=s=>createHash('sha256').update(s).digest('hex');
+const allowedRoles=['admin','contributor','viewer'];
+const publicTrip=(r,u)=>({...r.trip,role:r.acl[u]});
+const aclRole=(r,u)=>r&&Object.hasOwn(r.acl,u)?r.acl[u]:null;
+const knownFields=['id','name','location','start','end','budget','currency','members','handler','categories','options','categoryBudgets','expenses','payments','funds','checklist','itinerary','archived','completed','deleted','approvalRequired','cover','review','favorite'];
+const clean=t=>Object.fromEntries(knownFields.filter(k=>Object.hasOwn(t,k)).map(k=>[k,t[k]]));
+function audit(t,action,u,previous=[]){return [...previous,{id:randomUUID(),action,by:u.name,time:new Date().toISOString()}].slice(-2000)}
+function validate(t){try{return validateTrip(t)}catch(e){throw problem(422,e.message)}}
+function mutateTrip(record,input,user,op){
+ if(record?.ops?.includes(op))return record;
+ const old=record?.trip, role=aclRole(record,user.uid);
+ if(old&&!role)throw problem(404,'Trip not found');
+ if(old&&role==='viewer')throw problem(403,'Read-only access');
+ if(!Number.isSafeInteger(input.rev)||input.rev<0)throw problem(422,'Invalid revision');
+ if(old&&input.rev!==old.rev)throw problem(409,'Trip changed on another device. Refresh before retrying.');
+ if(!old&&input.rev!==0)throw problem(409,'Trip no longer exists');
+ const t=clean(input);
+ if(old&&role==='contributor'){
+  for(const k of knownFields.filter(k=>k!=='expenses'))if(!equal(t[k],old[k]))throw problem(403,'Contributors can only manage their own expenses');
+  for(const e of old.expenses){const after=t.expenses?.find(x=>x.id===e.id);if(!after||(!equal(after,e)&&(e.createdBy!==user.uid||e.locked||after.approved!==e.approved||after.locked!==e.locked)))throw problem(403,'Cannot change another member’s, approved-state or locked expense');}
+ }
+ if(old&&role!=='owner'&&t.deleted!==old.deleted)throw problem(403,'Only the trip owner can delete or restore a trip');
+ if(!Array.isArray(t.expenses))throw problem(422,'Invalid expenses');
+ if(old&&old.expenses.some(e=>!t.expenses.some(x=>x.id===e.id)))throw problem(422,'Use soft deletion to preserve expense history');
+ if(old&&(old.archived||old.completed||old.deleted)&&!equal(t.expenses,old.expenses))throw problem(409,'Reopen or restore the trip before modifying expenses');
+ t.expenses=t.expenses.map(e=>{
+  const prev=old?.expenses.find(x=>x.id===e.id);
+  if(prev?.locked&&!equal(e,prev)){
+   if(role!=='owner'&&role!=='admin')throw problem(403,'Locked expense');
+   if(!(prev.locked&&!e.locked&&equal({...prev,locked:false},e)))throw problem(409,'Unlock the expense before editing');
+  }
+  return {...e,createdBy:prev?.createdBy||user.uid,createdAt:prev?.createdAt||new Date().toISOString(),approved:role==='contributor'&&!prev?!t.approvalRequired:Boolean(e.approved)};
+ });
+ validate(t);
+ const added=t.expenses.filter(e=>!old?.expenses.some(x=>x.id===e.id)).length;
+ const changedItems=old?t.expenses.filter(e=>old.expenses.some(x=>x.id===e.id&&!equal(x,e))):[];const addedItems=t.expenses.filter(e=>!old?.expenses.some(x=>x.id===e.id));const changed=changedItems.length;
+ t.rev=(old?.rev||0)+1;t.logs=audit(t,!old?'Created trip':t.deleted!==old.deleted?(t.deleted?'Moved to recycle bin':'Restored trip'):added?('Added '+added+' expense(s): '+addedItems.map(e=>e.description).join(', ').slice(0,160)):changed?('Updated '+changed+' expense(s): '+changedItems.map(e=>e.description).join(', ').slice(0,160)):'Updated trip',user,old?.logs);
+ return {trip:t,acl:record?.acl||{[user.uid]:'owner'},invites:record?.invites||{},ops:[...(record?.ops||[]),op].slice(-1000),...(record?.migration?{migration:record.migration}:{})};
 }
-
-
-const app = express();
-const PORT = process.env.PORT || 4000;
-
-app.use(cors());
-app.use(bodyParser.json());
-
-app.use("/trips", tripRoutes);
-app.use("/expenses", expensesRouter);
-app.use("/logs", logsRouter);
-
-app.listen(PORT, () => {
-  console.log(`🚀 Server running on http://localhost:${PORT}`);
-});
-
-pool.query("SELECT NOW()")
-  .then(() => console.log("✅ Connected to PostgreSQL"))
-  .catch((err) => {
-    console.error("❌ PostgreSQL connection error:", err);
-    process.exit(1);
-  });
+export async function start({port=Number(process.env.PORT||4000),demo=process.env.APP_MODE!=='production',file,host=demo?'127.0.0.1':'0.0.0.0'}={}){
+ if(demo&&!['127.0.0.1','localhost','::1'].includes(host))throw Error('Demo may only bind to loopback');
+ if(!demo&&(!process.env.FIREBASE_PROJECT_ID||!process.env.APP_ORIGIN))throw Error('Production requires FIREBASE_PROJECT_ID and APP_ORIGIN');
+ const allowedOrigins=new Set([process.env.APP_ORIGIN,...(process.env.APP_ORIGINS||'').split(',').map(s=>s.trim())].filter(Boolean));
+ const store=await openStore({demo,file});
+ const dist=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../dist');
+ const buckets=new Map();const cleanup=setInterval(()=>{const now=Date.now();for(const [key,b] of buckets)if(b.until<now)buckets.delete(key)},60000);cleanup.unref();
+ const server=http.createServer(async(req,res)=>{
+  const startTime=Date.now();
+  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Frame-Options','DENY');res.setHeader('Cross-Origin-Opener-Policy','same-origin-allow-popups');res.setHeader('Permissions-Policy','geolocation=(self), microphone=(self), camera=(self)');
+  if(!demo)res.setHeader('Strict-Transport-Security','max-age=31536000');
+  const send=(code,value,type='application/json; charset=utf-8',cache='no-store')=>{
+   let data=Buffer.isBuffer(value)?value:Buffer.from(type.startsWith('application/json')?JSON.stringify(value):String(value));res.statusCode=code;res.setHeader('Content-Type',type);res.setHeader('Cache-Control',cache);res.setHeader('Vary','Accept-Encoding');
+   if(data.length>1024&&/\bgzip\b/.test(req.headers['accept-encoding']||'')){data=gzipSync(data);res.setHeader('Content-Encoding','gzip')}
+   res.end(req.method==='HEAD'?undefined:data)
+  };
+  try{
+   const url=new URL(req.url,'http://localhost'),route=url.pathname;
+   const origin=req.headers.origin, localhostOrigin=origin&&/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+   if(demo&&!/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host||''))throw problem(403,'Local demo only');
+   if(origin&&!(demo?localhostOrigin:allowedOrigins.has(origin)))throw problem(403,'Origin not allowed');
+   if(origin){res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin, Accept-Encoding');res.setHeader('Access-Control-Allow-Headers','Content-Type, Authorization');res.setHeader('Access-Control-Allow-Methods','GET, POST, PUT, OPTIONS');}
+   if(req.method==='OPTIONS')return send(204,{});
+   if(route==='/api/ready'){try{await store.ping();return send(200,{ok:true})}catch{return send(503,{ok:false})}}
+   if(route==='/api/health')return send(200,{ok:true,mode:demo?'demo':'production',uptime:Math.floor(process.uptime())});
+   if(!route.startsWith('/api/')){
+    if(!['GET','HEAD'].includes(req.method))throw problem(405,'Method not allowed');
+    let rel=decodeURIComponent(route).replace(/^\/+/,''), target=path.resolve(dist,rel||'index.html');if(!target.startsWith(dist+path.sep))throw problem(404,'Not found');
+    let data;try{data=await fs.readFile(target)}catch{if(path.extname(target))throw problem(404,'Not found');target=path.join(dist,'index.html');try{data=await fs.readFile(target)}catch{throw problem(404,'Run npm run dev or npm run build first');}}
+    const ext=path.extname(target),types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.json':'application/json','.webmanifest':'application/manifest+json','.ico':'image/x-icon','.woff2':'font/woff2'};
+    return send(200,data,types[ext]||'application/octet-stream',target.includes('/assets/')?'public, max-age=31536000, immutable':'no-cache');
+   }
+   const u=await authenticate(req,demo);const key=u.uid+':'+req.socket.remoteAddress;const b=buckets.get(key)||{count:0,until:Date.now()+60000};if(b.until<Date.now()){b.count=0;b.until=Date.now()+60000}if(++b.count>240)throw problem(429,'Too many requests; try in a minute');buckets.set(key,b);
+   const body=async()=>{if(!req.headers['content-type']?.includes('application/json'))throw problem(415,'Expected JSON');let chunks=[],size=0;for await(const chunk of req){size+=chunk.length;if(size>12*1024*1024)throw problem(413,'Request too large');chunks.push(chunk)}try{return JSON.parse(Buffer.concat(chunks).toString())}catch{throw problem(400,'Invalid JSON')}};
+   if(route==='/api/me'&&req.method==='GET')return send(200,{...u,demo});
+   if(route==='/api/trips'&&req.method==='GET')return send(200,(await store.list(u.uid)).map(r=>publicTrip(r,u.uid)));
+   if(route==='/api/join'&&req.method==='POST'){
+    const {token}=await body();if(typeof token!=='string'||token.length>128)throw problem(400,'Invalid invitation');const hash=digest(token),tripId=await store.findInvite(hash);if(!tripId)throw problem(404,'Invitation expired or invalid');
+    const r=await store.mutate(tripId,r=>{const invite=r?.invites[hash];if(!invite||invite.expires<Date.now()||r.trip.deleted)throw problem(404,'Invitation expired or invalid');if(!aclRole(r,u.uid))Object.defineProperty(r.acl,u.uid,{value:invite.role,enumerable:true,writable:true,configurable:true});delete r.invites[hash];return r});return send(200,publicTrip(r,u.uid));
+   }
+   const m=route.match(/^\/api\/trips\/([a-zA-Z0-9_-]{1,100})(?:\/(invite|access))?$/);
+   if(m){const [,tripId,action]=m;
+    if(!action&&req.method==='GET'){const r=await store.get(tripId);if(!aclRole(r,u.uid))throw problem(404,'Trip not found');return send(200,publicTrip(r,u.uid))}
+    if(!action&&req.method==='PUT'){const {trip,op}=await body();if(!trip||trip.id!==tripId||typeof op!=='string'||op.length>100||!op)throw problem(400,'Invalid operation');const r=await store.mutate(tripId,r=>{if(r&&!aclRole(r,u.uid))throw problem(404,'Trip not found');return mutateTrip(r,trip,u,op)});return send(200,publicTrip(r,u.uid))}
+    if(action==='invite'&&req.method==='POST'){const {role}=await body();if(!allowedRoles.includes(role))throw problem(422,'Invalid role');const token=randomBytes(24).toString('base64url');await store.mutate(tripId,r=>{if(aclRole(r,u.uid)!=='owner')throw problem(403,'Only owner may invite');r.invites[digest(token)]={role,expires:Date.now()+7*86400000};return r});return send(201,{token,expiresInDays:7});}
+    if(action==='access'&&req.method==='GET'){const r=await store.get(tripId);if(aclRole(r,u.uid)!=='owner')throw problem(403,'Only owner');return send(200,r.acl)}
+    if(action==='access'&&req.method==='POST'){const {uid,role}=await body();await store.mutate(tripId,r=>{if(aclRole(r,u.uid)!=='owner'||uid===u.uid||!Object.hasOwn(r.acl,uid))throw problem(403,'Cannot change access');if(role===null)delete r.acl[uid];else if(allowedRoles.includes(role))r.acl[uid]=role;else throw problem(422,'Invalid role');return r});return send(200,{ok:true})}
+   }
+   throw problem(404,'Not found');
+  }catch(e){const status=e.status||500;if(status===500)console.error(JSON.stringify({event:'request_error',method:req.method,durationMs:Date.now()-startTime}));if(!res.headersSent)send(status,{error:status===500?'Server unavailable. Try again.':e.message});else res.end();}
+ });
+ server.requestTimeout=30000;server.headersTimeout=15000;
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,resolve)});
+ return {server,store,port:server.address().port,close:async()=>{clearInterval(cleanup);await new Promise(r=>server.close(r));await store.close()}};
+}
+if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){start().then(x=>{console.log('Trip expenses API listening on port '+x.port);for(const sig of ['SIGINT','SIGTERM'])process.once(sig,()=>x.close().then(()=>process.exit(0)))}).catch(()=>{console.error('Startup failed. Check environment and database configuration.');process.exit(1)})}

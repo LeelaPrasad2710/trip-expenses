@@ -1,0 +1,2 @@
+import {defineConfig} from '@playwright/test';
+export default defineConfig({testDir:'./tests/e2e',fullyParallel:false,workers:1,timeout:45000,use:{baseURL:'http://127.0.0.1:4011',browserName:'chromium',launchOptions:{...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),args:['--no-sandbox']},trace:'retain-on-failure',screenshot:'only-on-failure'},webServer:{command:'node scripts/test-server.mjs',url:'http://127.0.0.1:4011/api/health',reuseExistingServer:false,timeout:30000}});

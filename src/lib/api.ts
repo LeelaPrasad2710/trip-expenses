@@ -1,0 +1,21 @@
+import type {Trip} from '../../shared/domain.mjs';
+import {id} from '../../shared/domain.mjs';
+export type User={uid:string;name:string;demo:boolean};
+let getToken:()=>Promise<string|null>=async()=>null;
+export function tokenProvider(fn:()=>Promise<string|null>){getToken=fn;}
+export class ApiError extends Error{constructor(message:string,public status:number){super(message)}}
+export async function api<T>(url:string,method='GET',data?:unknown):Promise<T>{
+ const token=await getToken();let response:Response;
+ try{response=await fetch('/api'+url,{method,headers:{...(data!==undefined?{'Content-Type':'application/json'}:{}),...(token?{Authorization:'Bearer '+token}:{})},body:data!==undefined?JSON.stringify(data):undefined,signal:AbortSignal.timeout(12000)})}catch{throw new ApiError('Connection unavailable. Your pending changes will stay on this device.',0)}
+ const result=await response.json().catch(()=>null);
+ if(!response.ok)throw new ApiError(result?.error||'Server unavailable',response.status);
+ if(!result)throw new ApiError('Invalid API response',502);return result as T;
+}
+export type Pending={trip:Trip;op:string};
+export const key=(uid:string)=>'tripledger-v2:'+uid;
+export function load(uid:string):{trips:Trip[];queue:Pending[]}{
+ try{return JSON.parse(localStorage.getItem(key(uid))||'null')||{trips:[],queue:[]}}catch{return {trips:[],queue:[]}}
+}
+export function persist(uid:string,trips:Trip[],queue:Pending[]){localStorage.setItem(key(uid),JSON.stringify({trips,queue}))}
+export function enqueue(queue:Pending[],trip:Trip){const prior=queue.find(p=>p.trip.id===trip.id);return [...queue.filter(p=>p.trip.id!==trip.id),{trip:{...trip,rev:prior?.trip.rev??trip.rev},op:id()}]}
+export function pushTrip(p:Pending){return api<Trip>('/trips/'+encodeURIComponent(p.trip.id),'PUT',p)}

@@ -1,0 +1,93 @@
+openapi: 3.0.3
+info:
+  title: TripLedger API
+  version: 2.0.0
+servers:
+  - url: /
+security:
+  - firebaseBearer: []
+paths:
+  /api/health:
+    get:
+      security: []
+      responses:
+        '200': {description: Process healthy}
+  /api/ready:
+    get:
+      security: []
+      responses:
+        '200': {description: Database ready}
+        '503': {description: Database unavailable}
+  /api/me:
+    get:
+      responses:
+        '200': {description: Current user}
+        '401': {description: Authentication required}
+  /api/trips:
+    get:
+      responses:
+        '200': {description: Accessible trip documents}
+  /api/trips/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: {type: string}
+    get:
+      responses:
+        '200': {description: Trip}
+        '404': {description: Not found or inaccessible}
+    put:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [trip, op]
+              properties:
+                trip: {type: object, description: Full validated trip document with current rev}
+                op: {type: string, description: Unique idempotency operation}
+      responses:
+        '200': {description: Saved trip with next revision}
+        '409': {description: Stale revision}
+        '422': {description: Invalid data}
+  /api/trips/{id}/invite:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: {type: string}
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: {type: string, enum: [admin, contributor, viewer]}
+      responses:
+        '201': {description: Single-use token}
+        '403': {description: Owner required}
+  /api/join:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: {type: string}
+      responses:
+        '200': {description: Joined trip}
+        '404': {description: Expired or invalid token}
+components:
+  securitySchemes:
+    firebaseBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

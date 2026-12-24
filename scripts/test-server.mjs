@@ -1,0 +1,2 @@
+import {start} from '../backend/server.js';import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
+const dir=await fs.mkdtemp(path.join(os.tmpdir(),'tripledger-e2e-'));const app=await start({demo:true,port:4011,file:path.join(dir,'data.json')});for(const s of ['SIGINT','SIGTERM'])process.once(s,async()=>{await app.close();await fs.rm(dir,{recursive:true,force:true});process.exit()});

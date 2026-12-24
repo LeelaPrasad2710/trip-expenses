@@ -1,108 +1,47 @@
-
-// import { Toaster } from "@/components/ui/toaster";
-// import { Toaster as Sonner } from "@/components/ui/sonner";
-// import { TooltipProvider } from "@/components/ui/tooltip";
-// import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-// import { BrowserRouter, Routes, Route } from "react-router-dom";
-// import Index from "./pages/Index";
-// import CreateTrip from "./pages/CreateTrip";
-// import TrackExpenses from "./pages/TrackExpenses";
-// import NotFound from "./pages/NotFound";
-// import ManageTrips from "./pages/ManageTrips";
-// import { AuthProvider } from "./context/AuthContext";
-
-// const queryClient = new QueryClient();
-
-// const App = () => (
-//   <AuthProvider>
-//   <QueryClientProvider client={queryClient}>
-//     <TooltipProvider>
-//       <Toaster />
-//       <Sonner />
-//       <BrowserRouter>
-//         <Routes>
-//           <Route path="/" element={<Index />} />
-//           <Route path="/create-trip" element={<CreateTrip />} />
-//           <Route path="/track-expenses" element={<TrackExpenses />} />
-//           <Route path="/manage-trips" element={<ManageTrips />} />
-//           <Route path="/edit-trip/:tripId" element={<CreateTrip />} />
-//           {/* ADD ALL CUSTOM ROUTES ABOVE THE CATCH-ALL "*" ROUTE */}
-//           <Route path="*" element={<NotFound />} />
-//         </Routes>
-//       </BrowserRouter>
-//     </TooltipProvider>
-//   </QueryClientProvider>
-//   </AuthProvider>
-// );
-
-// export default App;
-import { Toaster } from "@/components/ui/toaster";
-import { Toaster as Sonner } from "@/components/ui/sonner";
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import Index from "./pages/Index";
-import CreateTrip from "./pages/CreateTrip";
-import TrackExpenses from "./pages/TrackExpenses";
-import NotFound from "./pages/NotFound";
-import ManageTrips from "./pages/ManageTrips";
-import { AuthProvider } from "./context/AuthContext";
-import ProtectedRoute from "@/components/ui/ProtectedRoute";
-
-const queryClient = new QueryClient();
-
-const App = () => (
-  <AuthProvider>
-    <QueryClientProvider client={queryClient}>
-      <TooltipProvider>
-        <Toaster />
-        <Sonner />
-        <BrowserRouter>
-          <Routes>
-            {/* Public Route */}
-            <Route path="/" element={<Index />} />
-
-            {/* Protected Routes */}
-            <Route
-              path="/create-trip"
-              element={
-                <ProtectedRoute>
-                  <CreateTrip />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/track-expenses"
-              element={
-                <ProtectedRoute>
-                  <TrackExpenses />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/manage-trips"
-              element={
-                <ProtectedRoute>
-                  <ManageTrips />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/edit-trip/:tripId"
-              element={
-                <ProtectedRoute>
-                  <CreateTrip />
-                </ProtectedRoute>
-              }
-            />
-
-            {/* Catch-All */}
-            <Route path="*" element={<NotFound />} />
-          </Routes>
-        </BrowserRouter>
-      </TooltipProvider>
-    </QueryClientProvider>
-  </AuthProvider>
-);
-
-export default App;
+import {useEffect,useState,useMemo,lazy,Suspense} from 'react';
+import {LayoutDashboard,Plane,ChartNoAxesCombined,Settings,Trash2,Plus,Search,Bell,ChevronDown,MapPin,CalendarDays,ArrowUpRight,Wallet,ReceiptText,Users,Check,Menu,Sun,Moon,Monitor,Download,Upload,Copy,CloudOff,RefreshCw,LogOut,PanelLeftClose,Map,ArrowRight} from 'lucide-react';
+import {newTrip,totals,money,status,today,id,validateTrip,activeExpenses,type Trip} from '../shared/domain.mjs';
+import {cloud,signIn,signOut,watch} from './lib/auth';
+import {api,type User} from './lib/api';
+import {useWorkspace} from './lib/useWorkspace';
+import TripEditor from './components/TripEditor';
+import Modal from './components/Modal';
+import {download} from './lib/reports';
+const TripDetail=lazy(()=>import('./components/TripDetail'));
+const Analytics=lazy(()=>import('./components/Analytics'));
+const localUser:User={uid:'local-demo',name:'Leela',demo:true};
+const navigation=[{name:'Overview',Icon:LayoutDashboard},{name:'My trips',Icon:Plane},{name:'Analytics',Icon:ChartNoAxesCombined},{name:'Recycle bin',Icon:Trash2},{name:'Settings',Icon:Settings}];
+const titles:Record<string,string>={'Overview':'Overview','My trips':'My trips','Analytics':'All-trip analytics','Recycle bin':'Recycle bin','Settings':'Settings'};
+function TripCard({t,open,duplicate}:{t:Trip;open:()=>void;duplicate:()=>void}){const s=totals(t),pct=t.budget?Math.round(s.spent/t.budget*100):0;return <article className="trip-card"><div className="trip-visual" style={t.cover?.startsWith('https://')?{backgroundImage:'linear-gradient(90deg,#173e36bb,#173e3622),url('+JSON.stringify(t.cover)+')'}:undefined}><div className="trip-art"><Map size={84} strokeWidth={.8}/></div><span className={'status '+status(t).toLowerCase()}>{status(t)}</span><div><small><MapPin size={13}/> {t.location||'Destination'}</small><h2>{t.name}</h2></div><button className="icon-button card-arrow" aria-label={'Open '+t.name} onClick={open}><ArrowUpRight size={21}/></button></div><div className="trip-content"><div className="section-line"><span className="muted"><CalendarDays size={14}/> {t.start} – {t.end}</span><button className="icon-button" aria-label={'Duplicate '+t.name} onClick={duplicate}><Copy size={15}/></button></div><div className="trip-cost"><div><small>Spent</small><strong>{money(s.spent,t.currency)}</strong></div><div><small>Budget</small><b>{money(t.budget,t.currency)}</b></div></div><progress value={Math.min(100,Math.max(0,pct))} max={100}/><div className="section-line"><small>{pct}% utilized</small><small className={s.remaining<0?'negative':''}>{money(s.remaining,t.currency)} left</small></div><div className="card-bottom"><div className="avatar-line">{t.members.slice(0,4).map(m=><span className="avatar" key={m} title={m}>{m[0]}</span>)}<small>{t.members.length} travellers</small></div><button className="text-button" onClick={open}>View trip <ArrowRight size={15}/></button></div></div></article>}
+function Workspace({user}:{user:User}){
+ const ws=useWorkspace(user.uid);const [view,setView]=useState('Overview');const [selected,setSelected]=useState<string|null>(null);const [create,setCreate]=useState<Trip|true|null>(null);const [search,setSearch]=useState('');const [filter,setFilter]=useState('All trips');const [period,setPeriod]=useState('All time');const [currency,setCurrency]=useState('INR');const [theme,setTheme]=useState(localStorage.getItem('tripledger-theme')||'system');const [collapsed,setCollapsed]=useState(false);const [notice,setNotice]=useState('');const [notifications,setNotifications]=useState(false);const [notify,setNotify]=useState(localStorage.getItem('tripledger-notify')!=='off');const [join,setJoin]=useState(new URLSearchParams(location.search).get('invite')||'');const [joinOpen,setJoinOpen]=useState(Boolean(join));
+ const current=ws.trips.find(t=>t.id===selected);
+ useEffect(()=>{const mq=matchMedia('(prefers-color-scheme: dark)');const apply=()=>document.documentElement.dataset.theme=theme==='system'?(mq.matches?'dark':'light'):theme;apply();mq.addEventListener('change',apply);localStorage.setItem('tripledger-theme',theme);return()=>mq.removeEventListener('change',apply)},[theme]);
+ const all=ws.trips.filter(t=>!t.deleted),active=all.filter(t=>!t.archived);const currencies=[...new Set(['INR',...all.map(t=>t.currency)])];
+ const periodExpenses=(t:Trip)=>{const now=today();const month=now.slice(0,7),year=now.slice(0,4);return activeExpenses(t).filter(e=>period==='All time'||period==='This month'&&e.date.startsWith(month)||period==='This year'&&e.date.startsWith(year)||period==='This quarter'&&e.date.startsWith(year)&&Math.floor((Number(e.date.slice(5,7))-1)/3)===Math.floor((Number(now.slice(5,7))-1)/3))};
+ const chosen=active.filter(t=>t.currency===currency);const spent=chosen.reduce((n,t)=>n+periodExpenses(t).reduce((a,e)=>a+(e.kind==='refund'?-e.amount:e.amount),0),0);const totalBudget=chosen.reduce((n,t)=>n+t.budget,0);const visible=all.filter(t=>(filter==='All trips'?!t.archived:status(t)===filter)&&(!search||[t.name,t.location,...t.members,...t.expenses.map(e=>e.description)].some(s=>s.toLowerCase().includes(search.toLowerCase()))));
+ const duplicate=(t:Trip)=>setCreate(newTrip({name:t.name+' copy',location:t.location,members:[...t.members],handler:t.handler,categories:[...t.categories],options:t.options,categoryBudgets:t.categoryBudgets,budget:t.budget,currency:t.currency,cover:t.cover}));
+ const navigate=(v:string)=>{setView(v);setSelected(null);setSearch('');setFilter('All trips')};
+ const importBackup=async(f:File)=>{try{if(f.size>12*1024*1024)throw Error('Backup too large');const data=JSON.parse(await f.text());if(!Array.isArray(data)||data.length>100)throw Error('Expected an array of up to 100 TripLedger trips');const imported=data.map(t=>{const copy=newTrip({...t,id:id(),role:'owner',rev:0,logs:[],deleted:false});delete (copy as unknown as Record<string,unknown>).acl;return validateTrip(copy)});for(const t of imported)ws.save(t);setNotice('Imported '+imported.length+' trip backup(s) as new trips');navigate('My trips')}catch(e){setNotice((e as Error).message)}};
+ const alertTrips=active.filter(t=>t.budget>0&&totals(t).spent/t.budget>=.8);const recent=active.flatMap(t=>t.logs.map(l=>({...l,trip:t.name,tripId:t.id}))).sort((a,b)=>b.time.localeCompare(a.time)).slice(0,8);
+ const add=()=>setCreate(true);
+ const pendingCount=ws.queue.length;
+ return <div className={'app-shell '+(collapsed?'collapsed':'')}><aside className="sidebar"><div className="brand"><div className="brand-icon"><Wallet size={23}/></div><div className="brand-text"><b>TripLedger</b><small>Travel together, spend smarter.</small></div><button className="sidebar-toggle" aria-label="Toggle navigation" onClick={()=>setCollapsed(!collapsed)}><PanelLeftClose size={17}/></button></div><div className="workspace-label">WORKSPACE</div><nav className="nav-list">{navigation.map(({name,Icon})=><button title={name} className={view===name&&!current?'nav-item active':'nav-item'} onClick={()=>navigate(name)} key={name}><Icon size={20}/><span>{name}</span>{name==='Recycle bin'&&ws.trips.filter(t=>t.deleted).length>0&&<small>{ws.trips.filter(t=>t.deleted).length}</small>}</button>)}</nav><button className="side-create" onClick={add}><Plus size={18}/><span>New trip</span></button><div className="sidebar-bottom"><div className="profile"><div className="avatar">{user.name[0]}</div><div><strong>{user.name}</strong><small>{user.demo?'Local demo':'Personal workspace'}</small></div>{!user.demo&&<button className="icon-button" aria-label="Sign out" onClick={()=>{if(pendingCount&&!confirm('Pending changes are stored on this device. Sign out?'))return;void signOut()}}><LogOut size={17}/></button>}</div></div></aside>
+ <div className="main-area"><header className="topbar"><div className="mobile-brand"><Wallet size={23}/>TripLedger</div><div className="page-label">{current?'My trips':titles[view]}</div><div className="top-actions"><div className="search global-search"><Search size={17}/><input placeholder="Search anything…" value={search} onChange={e=>{setSearch(e.target.value);if(current)setSelected(null);if(view!=='Overview'&&view!=='My trips')setView('My trips')}} aria-label="Search trips"/></div><span className={'sync-badge '+(!ws.online?'offline':'')} title={ws.online?'Connection available':'Backend unavailable'}>{ws.syncing?<RefreshCw className="spin" size={14}/>:!ws.online?<CloudOff size={15}/>:<span className="online-dot"/>}{pendingCount?pendingCount+' pending':ws.online?'Synced':'Offline'}</span><button className="icon-button top-icon" aria-label="Notifications" onClick={()=>setNotifications(true)}><Bell size={20}/>{notify&&alertTrips.length>0&&<i/>}</button><button className="icon-button" aria-label="Theme" onClick={()=>setTheme(theme==='dark'?'light':'dark')}>{theme==='dark'?<Sun size={20}/>:<Moon size={20}/>}</button></div></header>
+ <main className="main-content">{ws.message&&<div role="status" className={'notice '+(ws.conflict?'error':'')}>{ws.message} <button className="text-button" onClick={()=>void ws.refresh()}>Retry</button>{ws.conflict&&<><button className="text-button" onClick={()=>download('pending-trip-backup.json',JSON.stringify(ws.queue.map(p=>p.trip),null,2))}>Export pending</button><button className="text-button" onClick={()=>void ws.discardPending()}>Discard conflict</button></>}</div>}{notice&&<div className="notice">{notice}<button className="text-button" onClick={()=>setNotice('')}>Dismiss</button></div>}
+ {current?<Suspense fallback={<div className="panel skeleton">Loading trip…</div>}><TripDetail key={current.id} trip={current} save={ws.save} back={()=>{setSelected(null);setView('My trips')}} uid={user.uid}/></Suspense>:<>
+ {view==='Overview'&&<><div className="page-heading"><div><h1>Hello, {user.name.split(' ')[0]}<span className="period">.</span></h1><p>Track and settle your shared travel expenses.</p></div><button className="button primary" onClick={add}><Plus size={20}/>Create trip</button></div><div className="overview-banner"><div><span className="eyebrow">{active.length?'CURRENT WORKSPACE':'GET STARTED'}</span><h2>{active.length?active.length+' trip'+(active.length!==1?'s':'')+' ready to explore.':'Plan your first trip.'}</h2><p>{active.length?active.filter(t=>status(t)==='Ongoing').length+' ongoing · '+active.filter(t=>status(t)==='Upcoming').length+' upcoming · '+active.filter(t=>status(t)==='Completed').length+' completed':'Set a budget, add travellers and record expenses.'}</p><button className="button banner-button" onClick={()=>active.length?navigate('My trips'):add()}>{active.length?'Explore your trips':'Create first trip'} <ArrowRight size={16}/></button></div><div className="banner-illustration"><div className="orbit orbit-one"/><div className="orbit orbit-two"/><div className="airline-card"><Plane size={34}/><div><b>TRAVEL</b><span>EXPENSE PASS</span></div><div className="barcode"/></div><div className="coin">₹</div></div></div></>}
+ {(view==='Overview'||view==='Analytics')&&<><div className="section-heading"><div><h2>{view==='Overview'?'At a glance':'Spending across trips'}</h2><p>Totals are grouped by base currency.</p></div><div className="inline"><select aria-label="Summary currency" value={currency} onChange={e=>setCurrency(e.target.value)}>{currencies.map(c=><option key={c}>{c}</option>)}</select><select aria-label="Summary period" value={period} onChange={e=>setPeriod(e.target.value)}>{['All time','This month','This quarter','This year'].map(c=><option key={c}>{c}</option>)}</select></div></div><div className="stat-grid"><div className="stat"><span className="stat-icon mint"><Wallet size={20}/></span><small>Total trip budget</small><strong>{money(totalBudget,currency)}</strong><small>{chosen.length} trips in {currency}</small></div><div className="stat"><span className="stat-icon amber"><ReceiptText size={20}/></span><small>Total expenses</small><strong>{money(spent,currency)}</strong><small>{period}</small></div><div className="stat"><span className="stat-icon blue"><Plane size={20}/></span><small>All trips</small><strong>{active.length}</strong><small>{active.filter(t=>status(t)==='Ongoing').length} ongoing</small></div><div className="stat"><span className="stat-icon violet"><Users size={20}/></span><small>Travellers</small><strong>{new Set(active.flatMap(t=>t.members)).size}</strong><small>Across your trips</small></div></div></>}
+ {(view==='Overview'||view==='My trips')&&<><div className="search mobile-search"><Search size={17}/><input placeholder="Search trips and expenses" value={search} onChange={e=>setSearch(e.target.value)} aria-label="Search trips on mobile"/></div><div className="section-heading"><div><h2>{view==='Overview'?'Your trips':'Manage your trips'}</h2><p>Keep your upcoming and past adventures organized.</p></div>{view==='My trips'&&<button className="button primary" onClick={add}><Plus size={17}/>New trip</button>}<select aria-label="Trip status" value={filter} onChange={e=>setFilter(e.target.value)}>{['All trips','Upcoming','Ongoing','Completed','Archived'].map(s=><option key={s}>{s}</option>)}</select></div>{ws.loading?<div className="trip-grid">{[1,2,3].map(i=><div className="panel skeleton skeleton-card" key={i}/>)}</div>:<div className="trip-grid">{visible.map(t=><TripCard key={t.id} t={t} open={()=>setSelected(t.id)} duplicate={()=>duplicate(t)}/>)}<button className="new-trip-card" onClick={add}><div><Plus size={26}/></div><strong>Plan a new trip</strong><small>Set a budget and invite your people.</small></button></div>}</>}
+ {view==='Overview'&&<div className="two-grid dashboard-bottom"><section className="panel"><div className="panel-heading"><h3>Recent activity</h3></div>{recent.length?recent.slice(0,5).map(r=><button className="activity-button" key={r.id} onClick={()=>setSelected(r.tripId)}><span className="stat-icon mint"><ReceiptText size={16}/></span><span><b>{r.action}</b><small>{r.trip} · {r.by} · {new Date(r.time).toLocaleDateString('en-IN')}</small></span><ArrowUpRight size={16}/></button>):<p className="muted">Your new trip activity will appear here.</p>}</section><section className="panel"><h3>Budget alerts</h3>{alertTrips.length?alertTrips.map(t=><div className="person-row" key={t.id}><span className="grow">{t.name}</span><b className="negative">{Math.round(totals(t).spent/t.budget*100)}%</b></div>):<div className="empty mini"><Check size={25}/><b>Looking good!</b><small>No trip is approaching its budget limit.</small></div>}</section></div>}
+ {view==='Analytics'&&<section className="panel"><h2>Trip comparison</h2>{chosen.map(t=><div className="person-row" key={t.id}><div className="grow"><strong>{t.name}</strong><small>{t.location}</small><progress max={Math.max(t.budget,1)} value={Math.max(0,totals(t).spent)}/></div><b>{money(totals(t).spent,currency)}</b><button className="text-button" onClick={()=>setSelected(t.id)}>Details</button></div>)}{!chosen.length&&<p>No trips in this currency.</p>}</section>}
+ {view==='Recycle bin'&&<section className="panel"><h2>Deleted trips</h2><p>Trips are soft-deleted; you can restore them without losing expenses.</p>{ws.trips.filter(t=>t.deleted).map(t=><div className="person-row" key={t.id}><div className="grow"><b>{t.name}</b><small>{t.location}</small></div><button className="button secondary" onClick={()=>setSelected(t.id)}>View</button><button className="button primary" onClick={()=>ws.save({...t,deleted:false})}>Restore</button></div>)}{!ws.trips.some(t=>t.deleted)&&<div className="empty"><Trash2 size={30}/><h3>Recycle bin is empty</h3></div>}</section>}
+ {view==='Settings'&&<><div className="page-heading"><div><h1>Settings</h1><p>Personalize your workspace and manage backups.</p></div></div><section className="panel"><h3>Appearance</h3><div className="inline wrap">{[{v:'light',I:Sun},{v:'dark',I:Moon},{v:'system',I:Monitor}].map(({v,I})=><button className={'button '+(theme===v?'primary':'secondary')} key={v} onClick={()=>setTheme(v)}><I size={16}/>{v}</button>)}</div></section><section className="panel"><h3>Data and backups</h3><p>Export your trips, including pending local changes. Import creates separate trips rather than overwriting existing records.</p><div className="inline wrap"><button className="button secondary" onClick={()=>download('tripledger-backup.json',JSON.stringify(ws.trips,null,2))}><Download size={17}/>Export all JSON</button><label className="button secondary upload"><Upload size={17}/>Restore from JSON<input type="file" accept=".json" onChange={e=>{const f=e.target.files?.[0];if(f)void importBackup(f)}}/></label></div><p className="muted">Local cache remains on this browser for offline use. Avoid using shared computers with sensitive expenses.</p></section><section className="panel"><h3>Notifications</h3><label className="check-label"><input type="checkbox" checked={notify} onChange={e=>{setNotify(e.target.checked);localStorage.setItem('tripledger-notify',e.target.checked?'on':'off')}}/>Show budget alerts in notification badge</label></section><section className="panel"><h3>Recycle bin</h3><button className="button secondary" onClick={()=>navigate('Recycle bin')}>View deleted trips</button></section><section className="panel"><h3>Join a trip</h3><button className="button secondary" onClick={()=>setJoinOpen(true)}>Enter invitation</button></section><section className="panel"><h3>Application mode</h3><p>{user.demo?'Local demo — data stored in data/demo.json, no live database contacted.':'Cloud account — data synced to configured PostgreSQL backend.'}</p><button className="button secondary" onClick={()=>void ws.refresh()}><RefreshCw size={16}/>Sync now</button></section></>}
+ </>}</main><footer>TripLedger · v2.0 <span></span></footer></div>
+ <nav className="mobile-nav">{navigation.filter(x=>x.name!=='Recycle bin').map(({name,Icon})=><button className={view===name&&!current?'active':''} key={name} onClick={()=>navigate(name)}><Icon size={21}/><small>{name==='Overview'?'Home':name}</small></button>)}<button onClick={add}><Plus size={23}/><small>New trip</small></button></nav>
+ {create&&<TripEditor initial={create===true?undefined:create} close={()=>setCreate(null)} save={t=>{ws.save(t);setSelected(t.id);setView('My trips')}}/>}
+ {notifications&&<Modal title="Notifications" close={()=>setNotifications(false)}>{alertTrips.map(t=><div className="person-row" key={t.id}><Bell size={18}/><div><strong>{t.name}</strong><small>{Math.round(totals(t).spent/t.budget*100)}% budget used</small></div></div>)}{recent.map(r=><div className="person-row" key={r.id}><ReceiptText size={18}/><div><strong>{r.action}</strong><small>{r.trip} · {new Date(r.time).toLocaleString()}</small></div></div>)}{!alertTrips.length&&!recent.length&&<p>No notifications yet.</p>}</Modal>}
+ {joinOpen&&<Modal title="Join a shared trip" close={()=>setJoinOpen(false)}><label>Invitation token or link<input value={join} onChange={e=>setJoin(e.target.value)}/></label><button className="button primary" onClick={async()=>{try{const token=join.includes('?invite=')?new URL(join).searchParams.get('invite'):join.trim();const t=await api<Trip>('/join','POST',{token});await ws.refresh();setSelected(t.id);setJoinOpen(false);history.replaceState(null,'',location.pathname)}catch(e){setNotice((e as Error).message)}}}>Join trip</button>{notice&&<p>{notice}</p>}</Modal>}
+ </div>
+}
+export default function App(){const [user,setUser]=useState<User|null>(cloud?null:localUser);const [ready,setReady]=useState(!cloud);const [error,setError]=useState('');useEffect(()=>{if(!cloud)return;let unsubscribe:(()=>void)|undefined;watch(u=>{setUser(u);setReady(true)}).then(fn=>unsubscribe=fn).catch(e=>{setError(e.message);setReady(true)});return()=>unsubscribe?.()},[]);if(!ready)return <div className="login-screen"><div className="panel skeleton">Checking your session…</div></div>;if(!user)return <div className="login-screen"><div className="login-card"><div className="brand-icon"><Wallet size={30}/></div><h1>TripLedger</h1><p>Plan, track, and settle expenses with your travel group.</p><button className="button primary" onClick={()=>signIn().catch(e=>setError(e.message))}>Sign in with Google</button>{error&&<div className="notice error">{error}</div>}</div></div>;return <Workspace key={user.uid} user={user}/>}

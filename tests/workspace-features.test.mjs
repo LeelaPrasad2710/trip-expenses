@@ -34,6 +34,10 @@ test('private profile defaults, opt-in contact visibility, retention and permiss
  assert.equal(p.sharePhone,false);assert.equal(p.shareUpi,false);assert.equal(contactsFor(r,owner.uid,{guest:p}).find(c=>c.member==='Guest').phone,undefined);
  assert.equal(contactsFor(r,guest.uid,{guest:p}).find(c=>c.self).phone,p.phone);
  assert.equal(contactsFor(r,owner.uid,{guest:{...p,sharePhone:true}}).find(c=>c.member==='Guest').phone,p.phone);
+ const photo='https://example.test/guest-photo.jpg';
+ assert.equal(contactsFor(r,owner.uid,{guest:{...p,photo,sharePhoto:false}}).find(c=>c.member==='Guest').photo,undefined);
+ assert.equal(contactsFor(r,owner.uid,{guest:{...p,photo,sharePhoto:true}}).find(c=>c.member==='Guest').photo,photo);
+ assert.equal(contactsFor(r,guest.uid,{guest:{...p,photo,sharePhoto:false}}).find(c=>c.self).photo,photo);
  assert.throws(()=>contactsFor(r,outsider.uid,{guest:p}),e=>e.status===404);
  assert.throws(()=>validateProfile({phone:'123'},guest,null),e=>e.status===422);
  r.trip.deleted=true;const now=Date.now();assert.equal(cleanupDecision(r,owner,7,now),r);assert.equal(r.deletedAt,now);assert.equal(cleanupDecision(r,guest,7,now+8*86400000),r);assert.equal(cleanupDecision(r,owner,7,now+8*86400000),null)

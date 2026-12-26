@@ -125,3 +125,27 @@
  .card-bottom .avatar-line{flex:1 1 180px}
 }
 @media print{.member-chip .avatar,.member-chip .avatar-tooltip,.member-chip .screen-member-name{display:none!important}.print-member-name{display:inline!important}}
+
+/* Travel tools */
+.travel-tools{min-width:0}.travel-nav{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 20px}.travel-section{margin-top:22px;border-top:1px solid var(--border,#e4e7e5);padding-top:16px}.travel-record{border:1px solid var(--border,#e2e7e3);border-radius:12px;margin:10px 0;padding:14px;min-width:0;overflow-wrap:anywhere}.travel-record-heading,.travel-file{display:flex;justify-content:space-between;flex-wrap:wrap;align-items:center;gap:8px}.travel-record p{margin:8px 0}.travel-note{white-space:pre-wrap}.travel-file{padding:7px 0;border-bottom:1px solid var(--border,#e4e7e5);overflow-wrap:anywhere}.travel-attachments{margin:10px 0}.trip-countdown{display:inline-block;border-radius:8px;padding:7px 10px;background:#e5f2eb;color:#205a44;font-size:.83rem;margin:6px 0}.travel-map{height:300px;overflow:hidden;position:relative;background:#e8eee8;margin:12px 0;border-radius:12px;background-image:linear-gradient(#c8d7cc66 1px,transparent 1px),linear-gradient(90deg,#c8d7cc66 1px,transparent 1px);background-size:32px 32px}.map-inner{position:relative;max-width:100%;margin:auto;overflow:hidden}.travel-pin{position:absolute;transform:translate(-50%,-50%);z-index:1;border:2px solid white;box-shadow:0 2px 8px #0004;border-radius:50%;width:26px;height:26px;background:#205a44;color:white;font-weight:bold;cursor:pointer}.travel-pin.expense{background:#92562e}.travel-pin.checkin{background:#2b648e}.map-credit{position:absolute;right:0;bottom:0;z-index:2;font-size:11px;padding:3px;background:#fff;color:#333}.travel-pin-list{display:flex;gap:10px;flex-wrap:wrap}.travel-form-overlay{position:fixed;inset:0;background:#0007;z-index:1000;display:flex;align-items:center;justify-content:center;padding:12px}.travel-form{width:min(660px,100%);max-height:90vh;overflow:auto}.travel-photo-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:10px;max-height:340px;overflow:auto}.travel-photo-grid label{min-width:0;overflow-wrap:anywhere}.travel-photo-grid img{width:100%;height:92px;object-fit:cover;border-radius:8px}.travel-ocr{white-space:pre-wrap;max-height:220px;overflow:auto;font:inherit}.travel-tools a{overflow-wrap:anywhere}.travel-record .danger{color:#b63333}@media(max-width:600px){.travel-nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.travel-nav button{white-space:normal;min-width:0}.travel-tools .panel-heading{flex-wrap:wrap}.travel-form .form-grid{grid-template-columns:1fr}.travel-record-heading{align-items:flex-start}.travel-pin-list{max-height:140px;overflow:auto}}
+
+/* Complete member roster and budget estimate; homepage and detail share the same photo rendering. */
+.member-roster{display:grid;gap:8px;min-width:0;max-width:100%}
+.member-roster .traveller-count{display:block;padding:0;font-weight:600}
+.member-roster .avatar-line{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.member-roster .member-chip{margin:0;flex:0 0 auto;min-width:0}
+.card-bottom{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:10px}
+.card-bottom .text-button{justify-self:end;margin:0}
+.member-roster-preview .avatar.avatar-initials{width:32px;height:32px;min-width:32px;min-height:32px;max-width:32px;max-height:32px}
+.member-roster-preview .avatar-tag{font-size:7px;line-height:9px;right:1px;bottom:1px;padding:1px 2px}
+.detail-hero .member-roster{margin-top:10px}
+.detail-hero .hero-actions{flex-shrink:0}
+.budget-per-traveller{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:9px;background:var(--soft);border:1px solid var(--border);padding:10px 12px;border-radius:10px}
+.budget-per-traveller-label,.budget-per-traveller-value{min-width:0;display:grid;gap:3px}
+.budget-per-traveller-label span{font-size:12px;font-weight:650;overflow-wrap:anywhere}
+.budget-per-traveller small{font-size:11px;overflow-wrap:anywhere}
+.budget-per-traveller-value{text-align:right}
+.budget-per-traveller-value strong{font-size:17px;line-height:1.3;color:var(--primary);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.budget-panel .budget-per-traveller-value strong{font-size:21px}
+@container (max-width:280px){.budget-per-traveller{padding:8px;gap:6px}.budget-per-traveller-value strong{font-size:15px}}
+@media(max-width:760px){.detail-hero .hero-actions{width:100%}.budget-panel .budget-per-traveller-value strong{font-size:18px}}

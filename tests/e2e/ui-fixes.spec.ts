@@ -5,7 +5,7 @@ function date(days:number){const d=new Date(today()+'T12:00:00Z');d.setUTCDate(d
 const portrait='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="120"><rect width="40" height="120" fill="#315b80"/></svg>');
 
 test('trip cards retain full amounts; current/upcoming before completed; mobile filters and portraits stay inside containers',async({page})=>{
- const token=String(Date.now()),names=['Leela','Shree','Prashanth','Navya','Teddy','Shrey','Nandini V','Chethan'];
+ const token=String(Date.now()),names=['Leela','Shree','Prashanth','Navya','Teddy','Shrey','Nandini V','Chethan','Arjun','Meera'];
  const created=[];
  for(const [name,start,end] of [['Done',-10,-8],['Upcoming',1,3],['Ongoing',-1,1]] as const){
   const trip=newTrip({id:'layout-'+name.toLowerCase()+'-'+token,name:'UI '+name+' '+token,location:'Wayanad',start:date(start),end:date(end),budget:11000000,members:names,handler:names[0]});
@@ -18,7 +18,7 @@ test('trip cards retain full amounts; current/upcoming before completed; mobile 
  let contactRequests=0;
  await page.route('**/api/trips/*/contacts',async route=>{
   if(route.request().url().includes('/'+target+'/contacts')){
-   contactRequests++;await route.fulfill({json:names.map((member,i)=>({member,name:member,linked:true,photo:i===0?portrait:undefined}))});
+   contactRequests++;await route.fulfill({json:names.map((member,i)=>({member,name:member,linked:true,photo:i===0||i===9?portrait:undefined}))});
   }else await route.continue();
  });
  await page.setViewportSize({width:1500,height:900});
@@ -32,9 +32,16 @@ test('trip cards retain full amounts; current/upcoming before completed; mobile 
   return [...elements].every(e=>{const b=e.getBoundingClientRect();return b.left>=outer.left-1&&b.right<=outer.right+1&&e.scrollWidth<=e.clientWidth+1});
  }))).toBeTruthy();
  await checkCards();
+ const card=page.locator('.trip-card').filter({has:page.getByRole('heading',{name:current.name,exact:true})});
+ await expect(card.locator('.member-roster .member-chip')).toHaveCount(10);
+ await expect(card.locator('.avatar-image.is-loaded')).toHaveCount(2);
+ await expect(card.locator('.budget-per-traveller-value strong')).toHaveText('₹11,000.00');
+ await expect(card.getByText('10 participating travellers')).toBeVisible();
  await page.getByRole('button',{name:'Open '+current.name,exact:true}).click();
  await expect(page.getByRole('heading',{name:'Expense history'})).toBeVisible();
- await expect(page.locator('.detail-hero .avatar-image.is-loaded').first()).toBeVisible();
+ await expect(page.locator('.detail-hero .member-roster .member-chip')).toHaveCount(10);
+ await expect(page.locator('.budget-panel .budget-per-traveller-value strong')).toHaveText('₹11,000.00');
+ await expect(page.locator('.detail-hero .avatar-image.is-loaded')).toHaveCount(2);
  expect(await page.locator('.detail-hero .avatar-image.is-loaded').first().evaluate(img=>{
   const frame=img.closest('.avatar')!.getBoundingClientRect(),photo=img.getBoundingClientRect();
   return Math.abs(frame.width-frame.height)<=1&&photo.width<=frame.width&&photo.height<=frame.height&&getComputedStyle(img).objectFit==='cover'
@@ -49,6 +56,8 @@ test('trip cards retain full amounts; current/upcoming before completed; mobile 
   await page.setViewportSize({width,height:844});
   await expect(page.getByRole('heading',{name:'Expense history'})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+  await expect(page.locator('.detail-hero .member-roster .member-chip')).toHaveCount(10);
+  expect(await page.locator('.detail-hero .member-roster').evaluate(el=>[...el.querySelectorAll('button')].every(b=>b.getBoundingClientRect().right<=innerWidth+1))).toBeTruthy();
   const all=page.locator('.expense-filters select');
   expect(await all.count()).toBe(6);
   expect(await all.evaluateAll(selects=>selects.every(el=>{const rect=el.getBoundingClientRect();return rect.width>=100&&rect.right<=innerWidth&&rect.height>=40&&!!el.closest('label')?.querySelector('span')?.textContent}))).toBeTruthy();
@@ -60,6 +69,6 @@ test('trip cards retain full amounts; current/upcoming before completed; mobile 
  await page.getByRole('button',{name:'All trips',exact:true}).click();
  await checkCards();
  await page.getByRole('button',{name:'Open '+current.name,exact:true}).click();
- await expect(page.locator('.detail-hero .avatar-image.is-loaded').first()).toBeVisible();
+ await expect(page.locator('.detail-hero .avatar-image.is-loaded')).toHaveCount(2);
  expect(contactRequests).toBe(1);
 });

@@ -10,10 +10,11 @@ import {authenticate} from './auth.mjs';
 import {validateTrip} from '../shared/domain.mjs';
 import {roles as allowedRoles,hashToken,createInvitation,redeemInvitation,revokeInvitation,sharingState,ensureLinkedMembers,ownerProfile,revokeAccount,manageGroup} from './invitations.mjs';
 import {profileDefaults,validateProfile,profileForUser,contactsFor,timeline,assignDates,updateMember,linkOwner,resplitPlan,applyResplit,undoResplit,purgeTrip,cleanupDecision,recordPaymentProof,own} from './workspace-features.mjs';
+import {travelView,updateTravel} from './travel.mjs';
 import {createMedia,mediaSummary,hasMedia} from './media.mjs';
 export const problem=(status,message)=>Object.assign(new Error(message),{status});
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-const publicTrip=(r,u)=>({...r.trip,role:r.acl[u],memberDates:timeline(r),deletedAt:r.deletedAt,undoAvailable:r.lastResplit?.rev===r.trip.rev,mediaSummary:mediaSummary(r),groupNewCount:(r.groupHistory||[]).filter(x=>!r.lastResplit?.at||x.joinedAt>r.lastResplit.at).length,joinRequests:r.acl[u]==='owner'?Object.values(r.groupRequests||{}).filter(x=>r.invites?.[x.hash]&&(r.invites[x.hash].expires===null||r.invites[x.hash].expires>Date.now())).length:0});
+const publicTrip=(r,u)=>({...r.trip,role:r.acl[u],memberDates:timeline(r),deletedAt:r.deletedAt,undoAvailable:r.lastResplit?.rev===r.trip.rev,mediaSummary:mediaSummary(r),departureAt:r.travel?.departureAt||undefined,alcoholMembers:(r.travel?.alcoholMembers||[]).filter(m=>r.trip.members.includes(m)),groupNewCount:(r.groupHistory||[]).filter(x=>!r.lastResplit?.at||x.joinedAt>r.lastResplit.at).length,joinRequests:r.acl[u]==='owner'?Object.values(r.groupRequests||{}).filter(x=>r.invites?.[x.hash]&&(r.invites[x.hash].expires===null||r.invites[x.hash].expires>Date.now())).length:0});
 const aclRole=(r,u)=>r&&Object.hasOwn(r.acl,u)?r.acl[u]:null;
 const knownFields=['id','name','location','start','end','budget','currency','members','handler','categories','options','categoryBudgets','expenses','payments','funds','checklist','itinerary','archived','completed','deleted','approvalRequired','cover','review','favorite'];
 const clean=t=>Object.fromEntries(knownFields.filter(k=>Object.hasOwn(t,k)).map(k=>[k,t[k]]));
@@ -100,10 +101,12 @@ export async function start({port=Number(process.env.PORT||4000),demo=process.en
     const input=await body();if(!input||typeof input!=='object'||Array.isArray(input))throw problem(400,'Invalid invitation request');const {token,nickname}=input;if(typeof token!=='string'||!token||token.length>128)throw problem(400,'Invalid invitation');const hash=hashToken(token),tripId=await store.findInvite(hash);if(!tripId)throw problem(404,'Invitation expired or invalid');
     const actor=profileForUser(u,await store.getProfile(u.uid));const r=await store.mutate(tripId,r=>{const updated=redeemInvitation(r,actor,hash,nickname);validate(updated.trip);return updated});return send(200,aclRole(r,u.uid)?publicTrip(r,u.uid):{pending:true,tripName:r.trip.name});
    }
-   const m=route.match(/^\/api\/trips\/([a-zA-Z0-9_-]{1,100})(?:\/(invite|access|sharing|contacts|members|resplit|purge|payment-proof|group))?$/);
+   const m=route.match(/^\/api\/trips\/([a-zA-Z0-9_-]{1,100})(?:\/(invite|access|sharing|contacts|members|resplit|purge|payment-proof|group|travel))?$/);
    if(m){const [,tripId,action]=m;
     if(!action&&req.method==='GET'){const r=await store.get(tripId);if(!aclRole(r,u.uid))throw problem(404,'Trip not found');return send(200,publicTrip(r,u.uid))}
     if(!action&&req.method==='PUT'){const {trip,op}=await body();if(!trip||trip.id!==tripId||typeof op!=='string'||op.length>100||!op)throw problem(400,'Invalid operation');const actor=profileForUser(u,await store.getProfile(u.uid));const r=await store.mutate(tripId,r=>{if(r&&!aclRole(r,u.uid))throw problem(404,'Trip not found');return mutateTrip(r,trip,actor,op)});return send(200,publicTrip(r,u.uid))}
+    if(action==='travel'&&req.method==='GET')return send(200,travelView(await store.get(tripId),u));
+    if(action==='travel'&&req.method==='POST'){const input=await body(),actor=profileForUser(u,await store.getProfile(u.uid));const next=await store.mutate(tripId,r=>updateTravel(r,actor,input));return send(200,travelView(next,actor))}
     if(action==='contacts'&&req.method==='GET'){const r=await store.get(tripId);if(!aclRole(r,u.uid)||r.trip.deleted)throw problem(404,'Trip not found');return send(200,contactsFor(r,u.uid,await store.getProfiles(Object.keys(r.acl))))}
     if(action==='sharing'&&req.method==='GET'){const r=await store.get(tripId),state=sharingState(r,u),profiles=await store.getProfiles(Object.keys(r.acl));state.accounts=state.accounts.map(a=>{const p=own(profiles,a.uid);return {...a,name:p?.nickname||a.name,photo:p?.sharePhoto||a.uid===u.uid?p?.photo||p?.googlePhoto||a.photo:undefined}});return send(200,state)}
     if(action==='members'&&req.method==='POST'){const input=await body();if(!input||typeof input!=='object')throw problem(422,'Invalid member request');const actor=profileForUser(u,await store.getProfile(u.uid));const r=await store.mutate(tripId,r=>input.action==='linkOwner'?linkOwner(r,actor,input):updateMember(r,actor,input));return send(200,publicTrip(r,u.uid))}

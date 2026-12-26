@@ -1,3 +1,4 @@
+import {validateGeo} from './travel.mjs';
 export const categories = ['Food','Transport','Stay','Activities','Shopping','Other'];
 export const methods = ['UPI','Cash','Card','Bank transfer','Other'];
 export const today = () => new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -18,6 +19,17 @@ export function allocate(amount, weights) {
   return Object.fromEntries(parts.map(p=>[p.k,p.n]));
 }
 export function activeMembers(t,date=today()){return t.members.filter(m=>{const d=t.memberDates&&Object.hasOwn(t.memberDates,m)?t.memberDates[m]:{from:t.start,left:''};const effective=date<t.start?t.start:date;return d.from<=effective&&(!d.left||effective<d.left)})}
+// A trip-wide estimate counts each traveller whose participation overlaps
+// the scheduled trip, not just the travellers active on today's date.
+export function budgetPerTraveller(t){
+ const participating=t.members.filter(m=>{
+  const d=t.memberDates&&Object.hasOwn(t.memberDates,m)?t.memberDates[m]:undefined;
+  const from=d?.from||t.start,left=d?.left||'';
+  return from<=t.end&&(!left||(left>t.start&&left>from));
+ });
+ const count=participating.length;
+ return {count,amount:count?Math.round(t.budget/count):null};
+}
 export function activeExpenses(t){return t.expenses.filter(e=>!e.deleted&&!e.draft&&(!t.approvalRequired||e.approved));}
 export function totals(t){
   const ex=activeExpenses(t), byCategory={}, byDate={}, byMethod={}, byMember={};
@@ -75,6 +87,7 @@ export function validateTrip(t){
   if(!uniqueId(t.expenses)||t.expenses.length>10000||!uniqueId(t.payments)||!uniqueId(t.funds)||!uniqueId(t.checklist)||!uniqueId(t.itinerary))fail('Invalid trip records');
   const validMap=(m,n)=>m&&typeof m==='object'&&!Array.isArray(m)&&Object.entries(m).every(([k,v])=>t.members.includes(k)&&nonnegative(v))&&sum(m)===n;
   for(const e of t.expenses){
+    if(e.geo!=null)validateGeo(e.geo);
     if(!positive(e.amount)||!date(e.date)||!str(e.description,500)||!e.description.trim()||!t.categories.includes(e.category)||!methods.includes(e.method)||!['expense','refund'].includes(e.kind)||!validMap(e.split,e.amount)||!validMap(e.paid,e.amount))fail('Expense amount, date, member split and paid amount must be valid and match');
     if(e.comments&&(!Array.isArray(e.comments)||e.comments.length>200||e.comments.some(c=>!str(c.text,1000)||!str(c.by,128)||!str(c.time,100))))fail('Invalid comments');
     if(e.recurrence&&(!['weekly','monthly'].includes(e.recurrence)||!date(e.nextDue)))fail('Invalid recurring schedule');

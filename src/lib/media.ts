@@ -1,5 +1,5 @@
 import {mediaApi,uploadChunk} from './api';
-export type MediaAsset={id:string;kind:'photo'|'bill';name:string;mime:string;size:number;createdAt:number;uploader:string;mine:boolean;offset:number;state:'uploading'|'ready'|'invalid';preview?:string;expenseId?:string;status?:'pending'|'overdue'|'converted';expiresAt?:number;category?:string;amount?:number;canDelete:boolean;canConvert:boolean};
+export type MediaAsset={id:string;kind:'photo'|'bill'|'booking'|'note';parentId?:string;name:string;mime:string;size:number;createdAt:number;uploader:string;mine:boolean;offset:number;state:'uploading'|'ready'|'invalid';preview?:string;expenseId?:string;status?:'pending'|'overdue'|'converted';expiresAt?:number;category?:string;amount?:number;canDelete:boolean;canConvert:boolean};
 export type MediaSettings={retentionDays:number;limitGB:number;autoDelete:boolean};
 export type MediaList={storage:boolean;mode:'demo'|'drive';settings:MediaSettings;summary:{bytes:number;photoCount:number;billPending:number;billOverdue:number};total:number;page:number;limit:number;files:MediaAsset[];owner:boolean;uploadAllowed:boolean};
 export type MediaDownload={url:string;count:number;bytes:number};
@@ -7,17 +7,17 @@ type Progress={file:MediaAsset;duplicate?:boolean;invalid?:boolean};
 export const mediaPath=(id:string)=>'/trips/'+encodeURIComponent(id)+'/media';
 export const bytesLabel=(n:number)=>n>=1024**3?(n/1024**3).toFixed(2)+' GB':n>=1024**2?(n/1024**2).toFixed(1)+' MB':n>=1024?(n/1024).toFixed(1)+' KB':n+' B';
 async function thumbnail(file:File){
- if(file.type==='application/pdf'||/\.pdf$/i.test(file.name))return undefined;
+ if(file.type.startsWith('audio/')||file.type==='application/pdf'||/\.pdf$/i.test(file.name))return undefined;
  try{const b=await createImageBitmap(file);try{const scale=Math.min(1,420/Math.max(b.width,b.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(b.width*scale));c.height=Math.max(1,Math.round(b.height*scale));const x=c.getContext('2d');if(!x)return undefined;x.fillStyle='white';x.fillRect(0,0,c.width,c.height);x.drawImage(b,0,0,c.width,c.height);for(const q of [.7,.55,.4,.25]){const s=c.toDataURL('image/jpeg',q);if(s.length<=24000)return s}}finally{b.close()}}catch{/* unsupported image preview; original still uploadable */}
  return undefined;
 }
 async function hash(file:File){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),n=>n.toString(16).padStart(2,'0')).join('')}
 const chunkSize=2*1024*1024;
-export async function uploadOriginal(tripId:string,kind:'photo'|'bill',file:File,progress:(n:number,msg:string)=>void){
+export async function uploadOriginal(tripId:string,kind:'photo'|'bill'|'booking'|'note',file:File,progress:(n:number,msg:string)=>void,parentId?:string){
  if(!file.size||file.size>100*1024*1024)throw Error('File must be below or equal to 100 MB');
  if(!crypto.subtle)throw Error('Use HTTPS or localhost to upload originals securely');
  const base=mediaPath(tripId);progress(0,'Preparing original');const fingerprint=await hash(file),preview=await thumbnail(file);
- let r=await mediaApi<Progress>(base+'/start','POST',{name:file.name,mime:file.type,kind,size:file.size,fingerprint,preview});
+ let r=await mediaApi<Progress>(base+'/start','POST',{name:file.name,mime:file.type,kind,parentId,size:file.size,fingerprint,preview});
  if(r.duplicate){progress(100,'Already uploaded');return r}
  const assetId=r.file.id;
  // Query the stored session before sending bytes; handles a lost response or reselected file.

@@ -50,7 +50,7 @@ export function openMediaStorage({demo,file}){
   async begin(record,a){
    ensure();const key=createHash('sha256').update(record.trip.id).digest('hex').slice(0,40);
    const parent=await folder(record.trip.name.slice(0,100)+' ['+key.slice(0,8)+']','t'+key,await root());
-   const child=await folder(a.kind==='photo'?'Photos':'Bills',a.kind[0]+key,parent);
+   const child=await folder(({photo:'Photos',bill:'Bills',booking:'Bookings',note:'Notes'})[a.kind],(['photo','bill'].includes(a.kind)?a.kind[0]:a.kind)+key,parent);
    const ids=await json(API+'/files/generateIds?count=1&space=drive');const providerId=ids.ids?.[0];if(!validId(providerId))throw error(503,'Could not reserve a Drive file');
    const r=await request(UPLOAD+'/files?uploadType=resumable&fields=id,size,sha256Checksum,md5Checksum',{method:'POST',headers:{'Content-Type':'application/json','X-Upload-Content-Type':a.mime,'X-Upload-Content-Length':String(a.size)},body:JSON.stringify({id:providerId,name:a.name,mimeType:a.mime,parents:[child],appProperties:{tripledgerAsset:a.id}})});
    const url=r.headers.get('location');if(!r.ok||!url)throw error(503,'Unable to start Google Drive upload');session({session:url});return {providerId,session:url};

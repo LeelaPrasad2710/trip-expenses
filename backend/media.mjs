@@ -1,6 +1,8 @@
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {Zip,ZipPassThrough} from 'fflate';
 import {allocate,activeMembers,validateTrip,today} from '../shared/domain.mjs';
+import {validateGeo} from '../shared/travel.mjs';
+import {attachmentParent} from './travel.mjs';
 import {openMediaStorage} from './media-storage.mjs';
 const MB=1024*1024,GB=1024*MB,DAY=86400000,CHUNK=2*MB;
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status})};
@@ -21,7 +23,7 @@ const photoExpiry=(r,a)=>a.createdAt+settings(r).retentionDays*DAY;
 export const mediaSummary=r=>({photoCount:items(r).filter(a=>ready(a)&&a.kind==='photo').length,billPending:items(r).filter(a=>ready(a)&&a.kind==='bill'&&!a.expenseId).length,billOverdue:items(r).filter(a=>ready(a)&&a.kind==='bill'&&billStatus(a)==='overdue').length,bytes:items(r).reduce((s,a)=>s+a.size,0)});
 export const hasMedia=r=>items(r).length>0;
 const safeFile=v=>typeof v==='string'?v.toWellFormed().normalize('NFKC').replace(/[\x00-\x1f\x7f/\\:*?"<>|]/g,'_').trim().slice(0,160).toWellFormed():'';
-const mimeFor=(mime,name)=>{const accepted=['image/jpeg','image/png','image/webp','image/gif','image/heic','image/heif','application/pdf'];if(accepted.includes(mime))return mime;const ext=name.split('.').at(-1)?.toLowerCase();return own({jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',heic:'image/heic',heif:'image/heif',pdf:'application/pdf'},ext)};
+const mimeFor=(mime,name)=>{const accepted=['image/jpeg','image/png','image/webp','image/gif','image/heic','image/heif','application/pdf','audio/webm','audio/mp4','audio/ogg'];if(typeof mime==='string'&&accepted.includes(mime.split(';')[0]))return mime.split(';')[0];const ext=name.split('.').at(-1)?.toLowerCase();return own({jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif',heic:'image/heic',heif:'image/heif',pdf:'application/pdf',webm:'audio/webm',m4a:'audio/mp4',ogg:'audio/ogg'},ext)};
 
 function signature(m,b){
  if(m==='image/jpeg')return b[0]===255&&b[1]===216&&b[2]===255;
@@ -29,10 +31,13 @@ function signature(m,b){
  if(m==='image/webp')return b.toString('ascii',0,4)==='RIFF'&&b.toString('ascii',8,12)==='WEBP';
  if(m==='image/gif')return /^GIF8[79]a$/.test(b.toString('ascii',0,6));
  if(['image/heic','image/heif'].includes(m))return b.toString('ascii',4,8)==='ftyp'&&/heic|heix|hevc|hevx|mif1|msf1/.test(b.toString('ascii',8,32));
+ if(m==='audio/webm')return b.subarray(0,4).equals(Buffer.from([26,69,223,163]));
+ if(m==='audio/ogg')return b.toString('ascii',0,4)==='OggS';
+ if(m==='audio/mp4')return b.toString('ascii',4,8)==='ftyp';
  return m==='application/pdf'&&b.toString('ascii',0,5)==='%PDF-';
 }
 const previewOk=v=>typeof v==='string'&&v.length<=24000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v);
-const publicAsset=(r,u,a)=>({id:a.id,name:a.name,kind:a.kind,mime:a.mime,size:a.size,createdAt:a.createdAt,uploader:a.uploader,mine:a.uid===u.uid,offset:a.offset,state:a.state,expenseId:a.expenseId,status:a.kind==='bill'?billStatus(a):undefined,expiresAt:a.kind==='photo'?photoExpiry(r,a):undefined,category:a.category,amount:a.amount,canDelete:!a.expenseId&&(role(r,u)==='owner'||a.uid===u.uid&&role(r,u)!=='viewer'),canConvert:a.kind==='bill'&&ready(a)&&!a.expenseId&&active(r)&&role(r,u)!=='viewer'&&(manager(r,u)||a.uid===u.uid)});
+const publicAsset=(r,u,a)=>({id:a.id,parentId:a.parentId,name:a.name,kind:a.kind,mime:a.mime,size:a.size,createdAt:a.createdAt,uploader:a.uploader,mine:a.uid===u.uid,offset:a.offset,state:a.state,expenseId:a.expenseId,status:a.kind==='bill'?billStatus(a):undefined,expiresAt:a.kind==='photo'?photoExpiry(r,a):undefined,category:a.category,amount:a.amount,canDelete:!a.expenseId&&(role(r,u)==='owner'||a.uid===u.uid&&role(r,u)!=='viewer'),canConvert:a.kind==='bill'&&ready(a)&&!a.expenseId&&active(r)&&role(r,u)!=='viewer'&&(manager(r,u)||a.uid===u.uid)});
 const find=(r,id)=>{const a=items(r).find(x=>x.id===id);if(!a)fail(404,'File not found');return a};
 const writeAccess=(r,u,a)=>{readAccess(r,u);if(role(r,u)==='viewer'||(!manager(r,u)&&a.uid!==u.uid))fail(403,'Only the uploader or a trip administrator may update this bill')};
 const log=(r,u,action)=>{r.trip={...r.trip,rev:r.trip.rev+1,logs:[...(r.trip.logs||[]),{id:randomUUID(),action,by:u.name,time:new Date().toISOString()}].slice(-2000)}};
@@ -62,7 +67,7 @@ export function createMedia({store,demo,file}){
    // Retain the failed upload metadata so the uploader can explicitly cancel it.
    a.state='invalid';delete a.session;return {asset:a,invalid:true};
   }
-  const same=items(r).find(x=>x.id!==a.id&&x.kind===a.kind&&ready(x)&&x.fingerprint===hash.toLowerCase());
+  const same=items(r).find(x=>x.id!==a.id&&x.kind===a.kind&&x.parentId===a.parentId&&ready(x)&&x.fingerprint===hash.toLowerCase());
   if(same){await provider.remove(a);r.media.files=r.media.files.filter(x=>x.id!==a.id);return {asset:same,duplicate:true,discard:a.id}}
   a.state='ready';a.completedAt=Date.now();delete a.session;return {asset:a};
  }
@@ -98,16 +103,16 @@ export function createMedia({store,demo,file}){
   const [,tripId,action]=match,record=await store.get(tripId);readAccess(record,u);
   if(!action&&req.method==='GET'){
    void expire(record,u);
-   const kind=url.searchParams.get('kind')==='bill'?'bill':'photo',filter=url.searchParams.get('filter')||'all',page=Math.max(0,Math.min(1000,Number(url.searchParams.get('page'))||0)),limit=24;
-   const list=items(record).filter(a=>a.kind===kind&&(ready(a)||a.uid===u.uid||role(record,u)==='owner')&&(kind!=='bill'||filter==='all'||ready(a)&&billStatus(a)===filter)).sort((a,b)=>b.createdAt-a.createdAt);
+   const requested=url.searchParams.get('kind'),kind=['bill','booking','note'].includes(requested)?requested:'photo',parentId=url.searchParams.get('parentId'),filter=url.searchParams.get('filter')||'all',page=Math.max(0,Math.min(1000,Number(url.searchParams.get('page'))||0)),limit=24;
+   const list=items(record).filter(a=>a.kind===kind&&(!parentId||a.parentId===parentId)&&(ready(a)||a.uid===u.uid||role(record,u)==='owner')&&(kind!=='bill'||filter==='all'||ready(a)&&billStatus(a)===filter)).sort((a,b)=>b.createdAt-a.createdAt);
    const slice=list.slice(page*limit,(page+1)*limit),previews=await store.getMediaPreviews(slice.filter(ready).map(a=>a.id));
    send(200,{storage:configured(record),mode:provider.mode,settings:settings(record),summary:mediaSummary(record),total:list.length,page,limit,files:slice.map(a=>({...publicAsset(record,u,a),preview:previews[a.id]})),owner:role(record,u)==='owner',uploadAllowed:configured(record)&&role(record,u)!=='viewer'&&uploadable(record)});return true;
   }
   if(action==='chunk'&&req.method==='PUT'){
    mayUpload(record,u);requireStorage(record);const id=url.searchParams.get('id'),start=Number(url.searchParams.get('offset'));const bytes=await rawBody(req);let result;
-   const changed=await store.mutate(tripId,async r=>{mayUpload(r,u);requireStorage(r);const a=find(r,id);if(a.uid!==u.uid)fail(403,'Upload belongs to another account');if(ready(a)){result={asset:a};return r}if(a.state!=='uploading')fail(409,'Cancel invalid upload and start again');if(!Number.isSafeInteger(start)||start<0||start>a.size||start+bytes.length>a.size||start+bytes.length<a.size&&bytes.length%262144!==0)fail(422,'Invalid upload offset or chunk size');
+   const changed=await store.mutate(tripId,async r=>{mayUpload(r,u);requireStorage(r);const a=find(r,id);if(a.uid!==u.uid)fail(403,'Upload belongs to another account');attachmentParent(r,u,a.kind,a.parentId);if(ready(a)){result={asset:a};return r}if(a.state!=='uploading')fail(409,'Cancel invalid upload and start again');if(!Number.isSafeInteger(start)||start<0||start>a.size||start+bytes.length>a.size||start+bytes.length<a.size&&bytes.length%262144!==0)fail(422,'Invalid upload offset or chunk size');
     if(start!==a.offset){result={asset:a};return r}
-    if(!start&&!signature(a.mime,bytes))fail(422,'File contents do not match the accepted image or PDF type');
+    if(!start&&!signature(a.mime,bytes))fail(422,'File contents do not match the accepted image, audio or PDF type');
     result=await finish(r,a,await provider.chunk(a,start,bytes));return r});
    if(result.discard)await store.deleteMediaPreview(result.discard).catch(()=>{});
    send(200,{file:publicAsset(changed,u,result.asset),duplicate:!!result.duplicate,invalid:!!result.invalid});return true;
@@ -118,19 +123,20 @@ export function createMedia({store,demo,file}){
    mayUpload(record,u);requireStorage(record);let result,created=false;
    const changed=await store.mutate(tripId,async r=>{mayUpload(r,u);requireStorage(r);
     const name=safeFile(input.name),mime=mimeFor(input.mime,name),kind=input.kind,size=input.size,fingerprint=String(input.fingerprint||'').toLowerCase();
-    if(!name||!mime||!['photo','bill'].includes(kind)||kind==='photo'&&mime==='application/pdf'||!Number.isSafeInteger(size)||size<8||size>100*MB||!/^[a-f0-9]{64}$/.test(fingerprint))fail(422,'Select a valid JPG, PNG, WebP, GIF, HEIC or bill PDF up to 100 MB');
-    const m=init(r),existing=m.files.find(a=>a.kind===kind&&a.fingerprint===fingerprint&&a.size===size&&(ready(a)||a.uid===u.uid&&a.state==='uploading'));
+    if(!name||!mime||!['photo','bill','booking','note'].includes(kind)||kind==='photo'&&mime==='application/pdf'||mime?.startsWith('audio/')&&(kind!=='note'||size>20*MB)||!Number.isSafeInteger(size)||size<8||size>100*MB||!/^[a-f0-9]{64}$/.test(fingerprint))fail(422,'Select a valid JPG, PNG, WebP, GIF, HEIC or bill PDF up to 100 MB');
+    const parentId=['booking','note'].includes(kind)?input.parentId:undefined;attachmentParent(r,u,kind,parentId);
+    const m=init(r),existing=m.files.find(a=>a.kind===kind&&a.parentId===parentId&&a.fingerprint===fingerprint&&a.size===size&&(ready(a)||a.uid===u.uid&&a.state==='uploading'));
     if(existing){result=existing;return r}
     if(m.files.length>=4000||mediaSummary(r).bytes+size>settings(r).limitGB*GB)fail(413,'Trip storage limit reached');
     if(m.files.filter(a=>a.state==='uploading'&&a.uid===u.uid).length>=12)fail(429,'Finish or cancel existing uploads first');
-    const a={id:randomUUID(),kind,name,mime,size,fingerprint,uid:u.uid,uploader:u.name.slice(0,100),createdAt:Date.now(),offset:0,state:'uploading'};
+    const a={id:randomUUID(),kind,parentId,name,mime,size,fingerprint,uid:u.uid,uploader:u.name.slice(0,100),createdAt:Date.now(),offset:0,state:'uploading'};
     Object.assign(a,await provider.begin(r,a));m.files.push(a);result=a;created=true;return r;
    });
    if(created&&previewOk(input.preview))await store.putMediaPreview(result.id,input.preview).catch(()=>{});
    send(200,{file:publicAsset(changed,u,result),duplicate:ready(result)});return true;
   }
   if(action==='resume'){
-   mayUpload(record,u);requireStorage(record);let result;const changed=await store.mutate(tripId,async r=>{mayUpload(r,u);requireStorage(r);const a=find(r,input.id);if(a.uid!==u.uid)fail(403,'Upload belongs to another account');if(ready(a)){result={asset:a};return r}if(a.state!=='uploading')fail(409,'Cancel invalid upload and try again');result=await finish(r,a,await provider.progress(a));return r});
+   mayUpload(record,u);requireStorage(record);let result;const changed=await store.mutate(tripId,async r=>{mayUpload(r,u);requireStorage(r);const a=find(r,input.id);if(a.uid!==u.uid)fail(403,'Upload belongs to another account');attachmentParent(r,u,a.kind,a.parentId);if(ready(a)){result={asset:a};return r}if(a.state!=='uploading')fail(409,'Cancel invalid upload and try again');result=await finish(r,a,await provider.progress(a));return r});
    if(result.discard)await store.deleteMediaPreview(result.discard).catch(()=>{});
    send(200,{file:publicAsset(changed,u,result.asset),duplicate:!!result.duplicate,invalid:!!result.invalid});return true;
   }
@@ -157,7 +163,8 @@ export function createMedia({store,demo,file}){
     const {amount,date,category,description,payer,participants,method}=input;
     if(!Number.isSafeInteger(amount)||amount<=0||amount>1000000000000||!parseDate(date)||typeof description!=='string'||!description.trim()||description.length>500||!r.trip.categories.includes(category)||!r.trip.members.includes(payer)||!Array.isArray(participants)||!participants.length||new Set(participants).size!==participants.length||participants.some(m=>!r.trip.members.includes(m)))fail(422,'Review the expense amount, date, category, payer and split');
     expenseId=randomUUID();const expected=activeMembers({...r.trip,memberDates:r.memberDates},date);
-    const e={id:expenseId,date,description:description.trim(),category,method,amount,kind:'expense',paid:{[payer]:amount},split:allocate(amount,Object.fromEntries(participants.map(m=>[m,1]))),splitMode:'equal',splitScope:participants.length===expected.length&&participants.every(m=>expected.includes(m))?'auto':'manual',receiptMediaId:a.id,approved:manager(r,u)||!r.trip.approvalRequired,createdBy:u.uid,createdAt:new Date().toISOString()};
+    let geo;try{if(input.geo!=null)geo=validateGeo(input.geo)}catch(e){fail(422,e.message)}
+    const e={id:expenseId,date,description:description.trim(),category,method,geo,amount,kind:'expense',paid:{[payer]:amount},split:allocate(amount,Object.fromEntries(participants.map(m=>[m,1]))),splitMode:'equal',splitScope:participants.length===expected.length&&participants.every(m=>expected.includes(m))?'auto':'manual',receiptMediaId:a.id,approved:manager(r,u)||!r.trip.approvalRequired,createdBy:u.uid,createdAt:new Date().toISOString()};
     const next={...r.trip,expenses:[...r.trip.expenses,e]};try{validateTrip(next)}catch(e){fail(422,e.message)}r.trip=next;a.expenseId=expenseId;a.convertedAt=Date.now();log(r,u,'Converted bill to expense: '+description.trim().slice(0,80));return r});
    send(200,{expenseId,trip:{...changed.trip,role:role(changed,u),memberDates:changed.memberDates,mediaSummary:mediaSummary(changed)}});return true;
   }

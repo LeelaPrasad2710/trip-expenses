@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import {createHash} from 'node:crypto';
+import {start} from '../backend/server.js';
+import {newTrip,today,id,totals} from '../shared/domain.mjs';
+import {validateGeo,legacyGeo,distance,fuel,scanText,voiceExpense} from '../shared/travel.mjs';
+test('travel math: exact GPS bounds, distances, fuel and reviewed OCR / voice suggestions',()=>{
+ assert.deepEqual(validateGeo({lat:12,lon:77,accuracy:15}),{lat:12,lon:77,accuracy:15});assert.throws(()=>validateGeo({lat:91,lon:0}));assert.throws(()=>validateGeo({lat:NaN,lon:0}));
+ assert.deepEqual(legacyGeo('12.5, 77.2'),{lat:12.5,lon:77.2});assert.equal(legacyGeo('Bengaluru'),undefined);
+ assert.ok(Math.abs(distance({lat:0,lon:0},{lat:0,lon:1})-111.195)<.01);assert.deepEqual(fuel(300,15,100),{litres:20,cost:2000});assert.throws(()=>fuel(300,0,100));
+ const bill=scanText('Hotel Greens\nDate 26/12/2026\nTax 120.00\nGrand total Rs. 2,400.00');assert.equal(bill.amount,2400);assert.equal(bill.merchant,'Hotel Greens');assert.equal(bill.tax,120);assert.equal(bill.date,'2026-12-26');
+ const upi=scanText('Payment successful\nPaid to Leela\n₹ 2,400.00\nUPI ref: 123456789012');assert.equal(upi.amount,2400);assert.equal(upi.reference,'123456789012');assert.equal(upi.upi,true);assert.equal(scanText('Payment pending').status,'Check payment status');
+ assert.deepEqual(voiceExpense('Lunch ₹2,400 paid by Leela',['Leela Prasad','Guest']),{phrase:'Lunch  2400',payer:'Leela Prasad',ambiguous:false});assert.equal(voiceExpense('Lunch 200 paid by Leela',['Leela P','Leela R']).ambiguous,true);
+});
+test('travel API: ACL, concurrent revisions, private isolation, saved records and media, no shared balance changes, persistence',async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'trip-travel-')),file=path.join(dir,'db.json');const auth=async req=>{const uid=req.headers['x-test-user']||'outside';return {uid,name:uid}};
+ let app=await start({demo:true,file,port:0,authenticateUser:auth});
+ const req=async(user,url,method='GET',body,raw=false)=>{const res=await fetch('http://127.0.0.1:'+app.port+'/api'+url,{method,headers:{'x-test-user':user,...(body!==undefined?{'Content-Type':raw?'application/octet-stream':'application/json'}:{})},body:body===undefined?undefined:raw?body:JSON.stringify(body)});return {status:res.status,data:await res.json()}};
+ try{
+  const trip=newTrip({id:id(),name:'Test journey',members:['owner'],handler:'owner',start:today(),end:today()}),base='/trips/'+trip.id;
+  assert.equal((await req('owner',base,'PUT',{trip,op:id()})).status,200);
+  for(const [user,role] of [['guest','contributor'],['viewer','viewer']]){const inv=await req('owner',base+'/invite','POST',{role,mode:role==='viewer'?'access':'new'});assert.equal(inv.status,201,JSON.stringify(inv));const joined=await req(user,'/join','POST',{token:inv.data.token});assert.equal(joined.status,200,JSON.stringify(joined))}
+  const travel=base+'/travel',original=(await req('owner',base)).data;
+  assert.equal((await req('outside',travel)).status,404);
+  let v=(await req('owner',travel)).data;
+  const save=async(user,c,item,recordId,version=v.version)=>{const res=await req(user,travel,'POST',{action:'save',collection:c,item,id:recordId,version});if(res.status===200)v=res.data;return res};
+  assert.equal((await save('owner','places',{title:'Villa',address:'Wayanad',geo:{lat:11.6,lon:76.1},order:1})).status,200);
+  const place=v.shared.places[0];assert.equal((await save('guest','places',{title:'Changed',address:'x'},place.id)).status,403);
+  assert.equal((await save('viewer','notes',{title:'No',date:today()})).status,403);
+  assert.equal((await save('owner','places',{title:'Invalid',geo:{lat:91,lon:5}})).status,422);
+  assert.equal((await save('owner','notes',{title:'Day 1',note:'Arrival',date:today(),pinned:true})).status,200);
+  const noteId=v.shared.notes[0].id;assert.equal(v.shared.notes[0].author,'owner');
+  assert.equal((await save('owner','notes',{title:'Stale',date:today()},noteId,v.version-1)).status,409);
+  assert.equal((await save('guest','private',{title:'PRIVATE-GUEST-SECRET',amount:12345,date:today()})).status,200);assert.equal(v.private.length,1);
+  const ownerView=(await req('owner',travel)).data;assert.equal(ownerView.private.length,0);assert.ok(!JSON.stringify(ownerView).includes('PRIVATE-GUEST-SECRET'));assert.ok(!JSON.stringify((await req('owner',base)).data).includes('PRIVATE-GUEST-SECRET'));
+  assert.equal((await save('viewer','private',{title:'Viewer only',date:today(),amount:100})).status,200);
+  assert.equal((await save('owner','checkins',{title:'Arrival',date:today(),time:'12:30',geo:{lat:11.6,lon:76.1}})).status,200);
+  assert.equal((await save('owner','journey',{title:'Drive',date:today(),arrivalDate:today(),departure:'08:00',arrival:'12:00'})).status,200);
+  assert.equal((await save('owner','odometer',{title:'Car',date:today(),start:100,end:99})).status,422);
+  assert.equal((await save('owner','odometer',{title:'Car',date:today(),start:100,end:250})).status,200);
+  assert.equal((await save('owner','bookings',{title:'Villa',type:'Villa / hotel',date:today(),end:today(),reference:'TEST'})).status,200);
+  assert.equal((await save('owner','shopping',{title:'Water',done:false})).status,200);
+  let r=await req('guest',travel,'POST',{action:'toggle',collection:'shopping',id:v.shared.shopping[0].id,version:v.version});assert.equal(r.status,200);assert.equal(r.data.shared.shopping[0].done,true);v=r.data;
+  r=await req('owner',travel,'POST',{action:'meeting',id:place.id,version:v.version});assert.equal(r.status,200);v=r.data;assert.equal(v.meetingId,place.id);
+  r=await req('owner',travel,'POST',{action:'alcohol',members:['owner'],version:v.version});assert.equal(r.status,200);v=r.data;
+  r=await req('owner',travel,'POST',{action:'countdown',date:'2027-01-01',time:'06:30',version:v.version});assert.equal(r.status,200);v=r.data;assert.equal(v.departureAt,'2027-01-01T06:30:00+05:30');
+  assert.equal((await req('owner',base)).data.departureAt,v.departureAt);
+  const pdf=Buffer.from('%PDF-1.4\nexample\n%%EOF'),m=base+'/media',fingerprint=createHash('sha256').update(pdf).digest('hex');
+  const upload={kind:'note',parentId:noteId,name:'note.pdf',mime:'application/pdf',size:pdf.length,fingerprint};
+  assert.equal((await req('guest',m+'/start','POST',upload)).status,403);
+  assert.equal((await req('owner',m+'/start','POST',{...upload,parentId:'missing'})).status,404);
+  r=await req('owner',m+'/start','POST',upload);assert.equal(r.status,200,JSON.stringify(r));const asset=r.data.file.id;
+  r=await req('owner',m+'/chunk?id='+asset+'&offset=0','PUT',pdf,true);assert.equal(r.status,200);assert.equal(r.data.file.state,'ready');
+  const voice=Buffer.concat([Buffer.from([26,69,223,163]),Buffer.alloc(24,1)]),voiceInfo={kind:'note',parentId:noteId,name:'voice.webm',mime:'audio/webm',size:voice.length,fingerprint:createHash('sha256').update(voice).digest('hex')};
+  r=await req('owner',m+'/start','POST',voiceInfo);assert.equal(r.status,200);r=await req('owner',m+'/chunk?id='+r.data.file.id+'&offset=0','PUT',voice,true);assert.equal(r.status,200);assert.equal(r.data.file.mime,'audio/webm');
+  const bookingId=v.shared.bookings[0].id;
+  r=await req('owner',m+'/start','POST',{...upload,kind:'booking',parentId:bookingId});assert.equal(r.status,200);assert.equal(r.data.duplicate,false);
+  r=await req('owner',m+'/chunk?id='+r.data.file.id+'&offset=0','PUT',pdf,true);assert.equal(r.status,200);
+  assert.equal((await req('guest',m+'?kind=booking&parentId='+bookingId)).data.total,1);
+  assert.equal((await req('guest',m+'?kind=note&parentId='+noteId)).data.total,2);
+  assert.equal((await req('owner',travel,'POST',{action:'delete',collection:'notes',id:noteId,version:v.version})).status,409);
+  assert.equal(totals((await req('owner',base)).data).spent,totals(original).spent);assert.equal((await req('owner',base)).data.rev,original.rev);
+  await app.close();app=await start({demo:true,file,port:0,authenticateUser:auth});assert.equal((await req('guest',travel)).data.private[0].title,'PRIVATE-GUEST-SECRET');assert.equal((await req('owner',travel)).data.shared.notes[0].id,noteId);
+ }finally{await app.close();await fs.rm(dir,{recursive:true,force:true})}
+});

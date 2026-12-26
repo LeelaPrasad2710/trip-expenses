@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {newTrip,sortTrips,today} from '../shared/domain.mjs';
+import {newTrip,sortTrips,today,budgetPerTraveller} from '../shared/domain.mjs';
 import {createContactCache} from '../shared/contact-cache.mjs';
 const date=days=>{const d=new Date(today()+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10)};
 const trip=(id,start,end,extra={})=>newTrip({id,name:id,start:date(start),end:date(end),...extra});
@@ -32,4 +32,22 @@ test('contact failure never keeps old media and revoked trips are removed',async
  await cache.load('one');await cache.load('two');cache.retain(['two']);
  assert.equal(cache.peek('one'),undefined);assert.deepEqual(cache.peek('two'),['two']);
  deny=true;await assert.rejects(cache.load('two',{force:true}),/Trip not found/);assert.equal(cache.peek('two'),undefined);
+});
+
+
+test('budget per traveller: full scheduled roster, exact minor-unit rounding, zero members and no mutation',()=>{
+ const names=Array.from({length:10},(_,i)=>'Traveller '+(i+1));
+ const t=newTrip({name:'Wayanad',start:'2026-12-31',end:'2027-01-03',budget:8000000,members:names,handler:names[0]});
+ const before=structuredClone(t);assert.deepEqual(budgetPerTraveller(t),{count:10,amount:800000});assert.deepEqual(t,before);
+ // A late arrival and an early departure within the trip both count once.
+ t.memberDates={[names[0]]:{from:'2027-01-02',left:''},[names[1]]:{from:'2026-12-31',left:'2027-01-01'}};
+ assert.deepEqual(budgetPerTraveller(t),{count:10,amount:800000});
+ // Participants who left before the trip, join after the trip, or have zero days do not count.
+ t.memberDates[names[2]]={from:'2026-12-20',left:'2026-12-31'};
+ t.memberDates[names[3]]={from:'2027-01-04',left:''};
+ t.memberDates[names[4]]={from:'2027-01-02',left:'2027-01-02'};
+ assert.deepEqual(budgetPerTraveller(t),{count:7,amount:1142857});
+ assert.deepEqual(budgetPerTraveller({...t,budget:0}),{count:7,amount:0});
+ assert.deepEqual(budgetPerTraveller({...t,members:[]}),{count:0,amount:null});
+ assert.deepEqual(budgetPerTraveller({...t,memberDates:Object.fromEntries(names.map(m=>[m,{from:'2027-01-04',left:''}]))}),{count:0,amount:null});
 });

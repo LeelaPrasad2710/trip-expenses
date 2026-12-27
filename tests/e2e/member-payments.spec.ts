@@ -1,3 +1,4 @@
+import {goSection} from './navigation';
 import {test,expect} from '@playwright/test';
 test('profile persists, member dates and resplit preview are available, permanent deletion requires explicit confirmation',async({page})=>{
  await page.goto('/');
@@ -18,7 +19,7 @@ test('profile persists, member dates and resplit preview are available, permanen
  await page.getByRole('button',{name:'Save profile'}).click();
  await expect(page.getByText('Profile saved.',{exact:false})).toBeVisible();
  await page.reload();await page.getByRole('button',{name:'Open Coorg weekend'}).click();
- await page.getByRole('button',{name:'Members',exact:true}).click();
+ await goSection(page,'Members');
  await expect(page.getByRole('heading',{name:'Members',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Resplit expenses',exact:true}).click();
  await expect(page.getByRole('dialog').getByRole('button',{name:'Preview revised balances'})).toBeVisible();

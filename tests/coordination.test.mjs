@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {newTrip,today,totals,balances,id,validateTrip} from '../shared/domain.mjs';
+import {updateCoordination,coordinationView,publicCoordination} from '../backend/coordination.mjs';
+import {updatePaymentCenter,paymentSummary,centerView,getPaymentProof,protectPaymentLedger} from '../backend/payment-center.mjs';
+const owner={uid:'owner',name:'Leela'},a={uid:'alice',name:'Alice'},b={uid:'bob',name:'Bob'},viewer={uid:'viewer',name:'Viewer'};
+const fixture=()=>({trip:newTrip({name:'Test coordination',members:['Leela','Alice','Bob'],handler:'Leela',budget:90000,rev:1}),accounts:{owner:{member:'Leela'},alice:{member:'Alice'},bob:{member:'Bob'}},acl:{owner:'owner',alice:'contributor',bob:'contributor',viewer:'viewer'}});
+const op=(r,u,action,rest={})=>updateCoordination(r,u,{action,version:r.coordination?.version||0,...rest});
+const add=(r,u,kind,item)=>{op(r,u,'save',{kind,item});return r.coordination.records.at(-1)};
+test('coordination permissions, private packing/emergency, poll voting and stale versions',()=>{
+ const r=fixture();
+ op(r,a,'packing',{title:'Personal medication'});assert.equal(coordinationView(r,a).packing.length,1);assert.equal(coordinationView(r,owner).packing.length,0);
+ const emergency=add(r,a,'emergency',{title:'Emergency contact',contact:'private number'});assert.ok(coordinationView(r,a).records.some(x=>x.id===emergency.id));assert.ok(!coordinationView(r,b).records.some(x=>x.id===emergency.id));assert.ok(!JSON.stringify(publicCoordination(r,b)).includes('private number'));assert.throws(()=>op(r,owner,'delete',{id:emergency.id}),e=>e.status===403);
+ const shared=add(r,a,'emergency',{title:'Emergency',contact:'share only with trip',shared:true});assert.ok(coordinationView(r,b).records.some(x=>x.id===shared.id));
+ const poll=add(r,a,'polls',{title:'Lunch',options:['Veg','Other']});op(r,b,'vote',{id:poll.id,option:0});op(r,b,'vote',{id:poll.id,option:1});assert.deepEqual(coordinationView(r,a).records.find(x=>x.id===poll.id).counts,[0,1]);assert.equal(coordinationView(r,b).records.find(x=>x.id===poll.id).myVote,1);assert.ok(!('votes' in coordinationView(r,a).records.find(x=>x.id===poll.id)));
+ assert.throws(()=>op(r,viewer,'vote',{id:poll.id,option:0}),e=>e.status===403);
+ assert.throws(()=>updateCoordination(r,a,{action:'packing',title:'stale',version:0}),e=>e.status===409);
+ assert.throws(()=>coordinationView(r,{uid:'unknown'}),e=>e.status===404);
+});
+test('tasks, joining decisions, groups, room/vehicle capacity, vendor ledger and plan do not change money',()=>{
+ const r=fixture(),before=structuredClone(r.trip);
+ const task=add(r,owner,'tasks',{title:'Water',assignee:'Alice',date:today(),category:'Shopping'});
+ assert.throws(()=>op(r,b,'toggle',{id:task.id}),e=>e.status===403);op(r,a,'toggle',{id:task.id});assert.equal(task.done,true);
+ op(r,a,'attendance',{member:'Alice',status:'Coming'});assert.throws(()=>op(r,a,'attendance',{member:'Bob',status:'Not coming'}),e=>e.status===403);
+ assert.throws(()=>add(r,a,'rooms',{title:'Room 1',capacity:2,members:['Alice']}),e=>e.status===403);
+ add(r,owner,'rooms',{title:'Room 1',capacity:2,members:['Alice','Bob']});assert.throws(()=>add(r,owner,'rooms',{title:'Room 2',capacity:2,members:['Alice']}),e=>e.status===422);
+ assert.throws(()=>add(r,owner,'vehicles',{title:'Car',capacity:1,members:['Bob','Alice']}),e=>e.status===422);
+ add(r,owner,'vehicles',{title:'Car',capacity:3,members:['Bob','Alice']});
+ add(r,owner,'groups',{title:'Non-veg',members:['Bob','Leela']});assert.deepEqual(publicCoordination(r,a).groups[0].members,['Bob','Leela']);
+ add(r,owner,'vendors',{title:'Villa',total:100000,paid:60000,date:today(),reference:'Booking'});assert.equal(publicCoordination(r,a).dueVendors,1);
+ assert.throws(()=>add(r,owner,'vendors',{title:'Bad',total:100,paid:101}),e=>e.status===422);
+ add(r,owner,'plan',{title:'Food',category:'Food',total:50000});
+ assert.equal(coordinationView(r,a).closing.find(x=>x.label==='Vendor amounts settled').ok,false);assert.deepEqual(r.trip,before);
+});
+test('different collectors, account summary, corrected payments preserve proof and exact balances',()=>{
+ const r=fixture(),pay=(u,action,rest={})=>updatePaymentCenter(r,u,{action,rev:r.trip.rev,op:id(),...rest});
+ pay(owner,'advance',{collector:'Bob',title:'Car advance',due:today(),lines:[{from:'Alice',to:'Bob',amount:12000}]});
+ const req=r.paymentCenter.rounds[0].requests[0];assert.equal(paymentSummary(r,a).requests[0].amount,12000);assert.equal(paymentSummary(r,b).requests.length,0);
+ const proof='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=';
+ pay(a,'submit',{requestId:req.id,date:today(),amount:12000,method:'UPI',reference:'test-correction',proof});
+ const tx=r.paymentCenter.transactions[0];assert.equal(paymentSummary(r,b).verify,1);assert.equal(paymentSummary(r,a).requests.length,0);
+ pay(b,'review',{id:tx.id,confirm:true,decision:'confirm'});assert.equal(balances(r.trip).Alice,12000);assert.equal(balances(r.trip).Bob,-12000);assert.equal(totals(r.trip).spent,0);
+ assert.throws(()=>pay(a,'correct',{id:tx.id,reason:'Wrong',confirm:true}),e=>e.status===403);
+ assert.throws(()=>pay(owner,'correct',{id:tx.id,reason:'',confirm:true}),e=>e.status===422);
+ pay(owner,'correct',{id:tx.id,reason:'Recorded twice by mistake',confirm:true});
+ assert.equal(tx.status,'corrected');assert.ok(r.trip.payments[0].deleted);assert.equal(balances(r.trip).Alice,0);assert.equal(balances(r.trip).Bob,0);
+ assert.equal(centerView(r,a).rounds[0].requests[0].remaining,12000);assert.equal(getPaymentProof(r,a,tx.id).proof,proof);assert.equal(paymentSummary(r,a).outcomes[0].status,'corrected');
+ assert.throws(()=>protectPaymentLedger(r,{...r.trip,payments:[]}),e=>e.status===409);
+ assert.ok(!JSON.stringify(paymentSummary(r,a)).includes(proof));assert.ok(!JSON.stringify(paymentSummary(r,a)).includes('test-correction'));
+});
+test('itinerary and planned departure validate optional times without changing legacy trips',()=>{
+ const r=fixture();assert.doesNotThrow(()=>validateTrip(r.trip));
+ r.trip.plannedDeparture='07:30';r.trip.itinerary=[{id:id(),date:today(),estimate:0,text:'Villa',startTime:'10:00',endTime:'11:00',done:true}];assert.doesNotThrow(()=>validateTrip(r.trip));
+ r.trip.itinerary[0].endTime='09:00';assert.throws(()=>validateTrip(r.trip));r.trip.itinerary[0].endTime='11:00';r.trip.plannedDeparture='25:00';assert.throws(()=>validateTrip(r.trip));
+});
+test('combined family payment credits all allocations exactly once, proof once, whole-batch correction',()=>{
+ const r=fixture(),pay=(u,action,rest={})=>updatePaymentCenter(r,u,{action,rev:r.trip.rev,op:id(),...rest});
+ pay(owner,'advance',{title:'Advance',due:today(),lines:[{from:'Alice',to:'Leela',amount:20000},{from:'Bob',to:'Leela',amount:20000}]});
+ const round=r.paymentCenter.rounds[0],allocations=round.requests.map(q=>({requestId:q.id,amount:15000}));
+ const proof='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=';
+ const payload={round:round.id,actualPayer:'Alice',total:30000,date:today(),method:'UPI',reference:'FAMILY RECEIPT',proof,allocations,confirmActual:true,confirmReceipt:true};
+ assert.throws(()=>pay(a,'combined',payload),e=>e.status===403);
+ assert.throws(()=>pay(owner,'combined',{...payload,total:31000}),e=>e.status===422);
+ assert.throws(()=>pay(owner,'combined',{...payload,allocations:[allocations[0],allocations[0]]}),e=>e.status===422);
+ assert.equal(r.trip.payments.length,0);pay(owner,'combined',payload);
+ assert.equal(r.trip.payments.length,2);assert.equal(r.trip.payments.reduce((n,p)=>n+p.amount,0),30000);
+ assert.equal(r.paymentCenter.transactions.filter(p=>p.proof).length,1);
+ assert.equal(r.paymentCenter.transactions.filter(p=>p.reference).length,1);
+ assert.deepEqual(balances(r.trip),{Leela:-30000,Alice:15000,Bob:15000});
+ assert.ok(centerView(r,owner).rounds[0].requests.every(q=>q.remaining===5000));
+ assert.equal(totals(r.trip).spent,0);
+ const tx=r.paymentCenter.transactions.find(p=>p.from==='Alice');
+ assert.equal(getPaymentProof(r,a,tx.id).proof,proof);assert.throws(()=>getPaymentProof(r,b,tx.id),e=>e.status===404);
+ assert.throws(()=>pay(owner,'combined',{...payload,total:6000,allocations:allocations.map(x=>({...x,amount:3000}))}),e=>e.status===409);
+ pay(owner,'correct',{id:tx.id,reason:'Incorrect combined receipt',confirm:true});
+ assert.ok(r.trip.payments.every(p=>p.deleted));assert.ok(r.paymentCenter.transactions.every(p=>p.status==='corrected'));
+ assert.deepEqual(balances(r.trip),{Leela:0,Alice:0,Bob:0});assert.ok(centerView(r,owner).rounds[0].requests.every(q=>q.remaining===20000));
+});
+test('coordination API persists optional records across trip edits and restart; private fields omitted from list',async()=>{
+ const [{start},fs,os,path]=await Promise.all([import('../backend/server.js'),import('node:fs/promises'),import('node:os'),import('node:path')]);
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'trip-coordination-')),file=path.join(dir,'data.json');
+ const auth=async req=>({owner,alice:a,bob:b}[req.headers['x-test-user']]||{uid:'stranger',name:'Stranger'});
+ let app=await start({demo:true,file,port:0,authenticateUser:auth});
+ const r=fixture(),base='/trips/'+r.trip.id,endpoint=base+'/coordination';
+ const req=async(user,route,method='GET',body)=>{const res=await fetch('http://127.0.0.1:'+app.port+'/api'+route,{method,headers:{'Content-Type':'application/json','x-test-user':user},body:body===undefined?undefined:JSON.stringify(body)});return {status:res.status,data:await res.json()}};
+ try{
+  await app.store.mutate(r.trip.id,()=>r);assert.equal((await req('stranger',endpoint)).status,404);
+  const p=await req('alice',endpoint,'POST',{action:'packing',version:0,title:'ACCOUNT-PRIVATE-ITEM'});assert.equal(p.status,200);
+  assert.equal((await req('owner',endpoint,'POST',{action:'save',kind:'announcements',version:0,item:{title:'Meet at villa'}})).status,409);
+  const announce=await req('owner',endpoint,'POST',{action:'save',kind:'announcements',version:1,item:{title:'Meet at villa'}});assert.equal(announce.status,200);
+  const all=await req('owner','/trips');const trip=all.data.find(t=>t.id===r.trip.id);assert.equal(trip.coordination.announcements[0].title,'Meet at villa');assert.ok(!JSON.stringify(all.data).includes('ACCOUNT-PRIVATE-ITEM'));
+  assert.equal((await req('owner',base,'PUT',{op:id(),trip:{...trip,name:'Updated trip'}})).status,200);
+  await app.close();app=await start({demo:true,file,port:0,authenticateUser:auth});
+  assert.equal((await req('alice',endpoint)).data.packing[0].title,'ACCOUNT-PRIVATE-ITEM');assert.equal((await req('bob',endpoint)).data.packing.length,0);assert.equal((await req('owner',endpoint)).data.records[0].title,'Meet at villa');
+ }finally{await app.close();await fs.rm(dir,{recursive:true,force:true})}
+});

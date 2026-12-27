@@ -1,7 +1,7 @@
 import {mediaApi,uploadChunk} from './api';
 export type MediaAsset={id:string;kind:'photo'|'bill'|'booking'|'note';parentId?:string;name:string;mime:string;size:number;createdAt:number;uploader:string;mine:boolean;offset:number;state:'uploading'|'ready'|'invalid';preview?:string;expenseId?:string;status?:'pending'|'overdue'|'converted';expiresAt?:number;category?:string;amount?:number;canDelete:boolean;canConvert:boolean};
 export type MediaSettings={retentionDays:number;limitGB:number;autoDelete:boolean};
-export type MediaList={storage:boolean;mode:'demo'|'drive';settings:MediaSettings;summary:{bytes:number;photoCount:number;billPending:number;billOverdue:number};total:number;page:number;limit:number;files:MediaAsset[];owner:boolean;uploadAllowed:boolean};
+export type MediaList={dates?:string[];uploaders?:string[];photoBytes?:number;storage:boolean;mode:'demo'|'drive';settings:MediaSettings;summary:{bytes:number;photoCount:number;billPending:number;billOverdue:number};total:number;page:number;limit:number;files:MediaAsset[];owner:boolean;uploadAllowed:boolean};
 export type MediaDownload={url:string;count:number;bytes:number};
 type Progress={file:MediaAsset;duplicate?:boolean;invalid?:boolean};
 export const mediaPath=(id:string)=>'/trips/'+encodeURIComponent(id)+'/media';

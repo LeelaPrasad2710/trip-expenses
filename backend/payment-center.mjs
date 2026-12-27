@@ -90,7 +90,7 @@ function requestView(r,u,s,round,q,isStale){
 function transactionView(r,u,p){
  const {proof,reference,proofHash,actorUid,reason,...visible}=p;
  return {...visible,hasProof:!!proof,reference:proofAccess(r,u,p)?reference:undefined,reason:proofAccess(r,u,p)?reason:undefined,
-  canReadProof:!!proof&&proofAccess(r,u,p),canReview:p.status==='submitted'&&canApprove(r,u,p)&&own(r.acl,u.uid)!=='viewer'&&!r.trip.archived};
+  canReadProof:!!proof&&proofAccess(r,u,p),canCorrect:p.status==='confirmed'&&isManager(r,u.uid)&&!r.trip.archived&&!p.legacyFundId&&!Object.values(state(r).fundLinks).some(x=>x.paymentId===prefix+p.id),canReview:p.status==='submitted'&&canApprove(r,u,p)&&own(r.acl,u.uid)!=='viewer'&&!r.trip.archived};
 }
 export function centerView(r,u){
  canRead(r,u);const s=state(r);const fingerprint=basis(r);
@@ -113,13 +113,13 @@ export function getPaymentProof(r,u,id,legacy){
 }
 function ensureUniqueProof(r,s,{reference,proof},ignoreId){
  const rk=referenceKey(reference),ph=proof?hash(proof.split(',')[1]):'';
- const others=[...s.transactions.filter(p=>p.status!=='rejected'&&p.id!==ignoreId),...r.trip.payments.filter(p=>!p.deleted&&!p.id.startsWith(prefix)&&p.id!==ignoreId),...r.trip.funds.filter(p=>!p.deleted&&p.id!==ignoreId&&!own(s.fundLinks,p.id))];
+ const others=[...s.transactions.filter(p=>!['rejected','corrected'].includes(p.status)&&p.id!==ignoreId),...r.trip.payments.filter(p=>!p.deleted&&!p.id.startsWith(prefix)&&p.id!==ignoreId),...r.trip.funds.filter(p=>!p.deleted&&p.id!==ignoreId&&!own(s.fundLinks,p.id))];
  if(rk&&others.some(p=>referenceKey(p.reference)===rk))fail(409,'This payment reference is already recorded. Review transaction history.');
  if(ph&&others.some(p=>p.proofHash===ph||p.proof&&hash(p.proof.split(',')[1])===ph))fail(409,'This screenshot is already attached to a payment.');
  return ph;
 }
 function ledgerEntry(r,p){
- const entry={id:prefix+p.id,from:p.from,to:p.to,amount:p.amount,date:p.date,confirmed:true,note:p.kind==='advance'?'Confirmed advance':p.kind==='refund'?'Confirmed refund / reimbursement':'Confirmed settlement'};
+ const entry={id:prefix+p.id,from:p.from,to:p.to,amount:p.amount,date:p.date,confirmed:true,note:p.batchId?'Confirmed combined allocation (actual payer: '+p.actualPayer+')':p.kind==='advance'?'Confirmed advance':p.kind==='refund'?'Confirmed refund / reimbursement':'Confirmed settlement'};
  if(r.trip.payments.some(x=>x.id===entry.id))fail(409,'Payment already counted');
  r.trip.payments=[...r.trip.payments,entry];
 }
@@ -165,7 +165,7 @@ export function updatePaymentCenter(r,u,input){
   message='Payment settings: '+s.mode+' / '+r.trip.handler+' → '+input.mode+' / '+input.handler;s.mode=input.mode;r.trip.handler=input.handler;
  }else if(action==='advance'){
   manager(r,u);if(activeFinal(s))fail(409,'Close the final settlement round before requesting another advance');
-  if(!Array.isArray(input.lines)||!input.lines.length||input.lines.length>r.trip.members.length||input.lines.some(p=>!routeOk(r,p)||p.to!==r.trip.handler)||new Set(input.lines.map(p=>p.from)).size!==input.lines.length)fail(422,'Select travellers and positive advance amounts, excluding the handler');
+  if(!Array.isArray(input.lines)||!input.lines.length||input.lines.length>r.trip.members.length||input.lines.some(p=>!routeOk(r,p)||p.to!==(input.collector||r.trip.handler))||new Set(input.lines.map(p=>p.from)).size!==input.lines.length)fail(422,'Select travellers and positive advance amounts, excluding the handler');
   if(input.lines.some(p=>requestList(s).some(({round,q})=>!round.closedAt&&round.type==='advance'&&q.from===p.from&&q.to===p.to&&q.amount>collected(s,q.id,'confirmed')))&&input.allowMultiple!==true)fail(409,'Some members already have an unpaid advance request. Confirm an intentional additional collection round.');
   makeRound(r,s,u,input,'advance',input.lines.map(p=>({from:p.from,to:p.to,amount:p.amount})));message='Published advance payment request';
  }else if(action==='final'){
@@ -178,6 +178,27 @@ export function updatePaymentCenter(r,u,input){
  }else if(action==='close'){
   manager(r,u);const round=s.rounds.find(x=>x.id===input.id&&!x.closedAt);if(!round||input.confirm!==true)fail(422,'Confirm closing the active request round');
   closeRound(round,u);message='Closed outstanding '+round.type+' requests; recorded payments unchanged';
+ }else if(action==='combined'){
+  manager(r,u);
+  const round=s.rounds.find(x=>x.id===input.round&&!x.closedAt);
+  if(!round||stale(r,round)||input.confirmActual!==true||input.confirmReceipt!==true)fail(409,'Review an open payment round and verify actual receipt before allocating a combined transfer');
+  if(!Array.isArray(input.allocations)||input.allocations.length<2||input.allocations.length>r.trip.members.length||new Set(input.allocations.map(x=>x?.requestId)).size!==input.allocations.length||!validAmount(input.total))fail(422,'Select at least two different requests and the actual total received');
+  const lines=input.allocations.map(x=>{const q=round.requests.find(q=>q.id===x.requestId);if(!q||!routeOk(r,{from:q.from,to:q.to,amount:x.amount})||x.amount>q.amount-collected(s,q.id,'confirmed')-collected(s,q.id,'submitted'))fail(409,'A request is invalid or exceeds the available amount');return {...q,amount:x.amount}});
+  if(new Set(lines.map(x=>x.from)).size!==lines.length||new Set(lines.map(x=>x.to)).size!==1||!lines.some(x=>x.from===input.actualPayer)||lines.reduce((n,x)=>n+x.amount,0)!==input.total)fail(422,'Allocate the exact actual total across distinct members paying the same collector; actual payer must be included');
+  if(!dateOk(input.date)||input.date>today()||!methods.includes(input.method))fail(422,'Choose actual payment date and method');
+  const reference=typeof input.reference==='string'?input.reference.trim():'',proof=input.proof??'';
+  if(reference.length>100||proof&&!proofValid(proof)||input.method!=='Cash'&&!reference&&!proof)fail(422,'Use one reference and/or screenshot for the actual transfer');
+  if(s.transactions.length+lines.length>3000||proof&&s.transactions.reduce((n,p)=>n+(p.proof?.length||0),0)+proof.length>maxProofTotal)fail(422,'Trip payment history/proof limit reached');
+  const proofHash=ensureUniqueProof(r,s,{reference,proof}),batchId=randomUUID();
+  // One real receipt, multiple explicit member credits. The actual payer's
+  // allocation holds the only copy of the proof/reference.
+  for(const q of lines){
+   const original=q.from===input.actualPayer;
+   const p={id:randomUUID(),requestId:q.id,from:q.from,to:q.to,amount:q.amount,date:input.date,method:input.method,kind:round.type==='advance'?'advance':q.from===r.trip.handler?'refund':'settlement',status:'submitted',reference:original?reference:'',proof:original?proof:'',proofHash:original?proofHash:'',batchId,batchTotal:input.total,actualPayer:input.actualPayer,submittedAt:now(),submittedBy:u.name,actorUid:u.uid};
+   s.transactions.push(p);putConfirmed(r,s,p,u,'Combined receipt');
+  }
+  if(round.type==='final')round.basis=basis(r);
+  message='Verified combined transfer by '+input.actualPayer+' allocated to '+lines.length+' members';
  }else if(action==='submit'||action==='manual'){
   const existing=findRequest(s,input.requestId);
   if(action==='submit'&&!existing)fail(404,'Payment request not found');
@@ -188,7 +209,7 @@ export function updatePaymentCenter(r,u,input){
   if(existing){const {round,q}=existing;const available=q.amount-collected(s,q.id,'confirmed')-collected(s,q.id,'submitted');
    if(round.closedAt||stale(r,round)||amount>available)fail(409,'Request is closed, outdated, or the amount exceeds the outstanding payable amount. Refresh first.');
   }else if(!['advance','settlement','refund'].includes(input.kind))fail(422,'Choose a payment type');
-  if(!existing&&input.kind==='advance'&&to!==r.trip.handler)fail(422,'An advance must be paid to the money handler');
+
   if(!existing&&activeFinal(s)&&input.confirmActual!==true)fail(409,'An unrequested payment will invalidate the final plan. Confirm an actual transfer.');
   if(!dateOk(input.date)||input.date>today()||!methods.includes(input.method))fail(422,'Enter actual payment date (not in the future) and method');
   const reference=typeof input.reference==='string'?input.reference.trim():'',proof=input.proof??'';
@@ -214,6 +235,17 @@ export function updatePaymentCenter(r,u,input){
   const {round}=findRequest(s,p.requestId)||{},wasFresh=round&&round.type==='final'&&!round.closedAt&&!stale(r,round);
   if(input.decision==='confirm'){message=putConfirmed(r,s,p,u);if(wasFresh)round.basis=basis(r)}
   else{const reason=typeof input.reason==='string'?input.reason.trim():'';if(!reason||reason.length>200)fail(422,'Enter a rejection reason');p.status='rejected';p.reviewedBy=u.name;p.reviewedAt=now();p.reason=reason;message='Rejected submitted payment: '+p.from+' → '+p.to}
+ }else if(action==='correct'){
+  manager(r,u);const p=recordById(s,input.id);
+  if(!p||p.status!=='confirmed'||p.legacyFundId||Object.values(s.fundLinks).some(x=>x.paymentId===prefix+p.id)||input.confirm!==true)fail(409,'Only an independent confirmed payment can be corrected after review');
+  const reason=typeof input.reason==='string'?input.reason.trim():'';
+  if(!reason||reason.length>200)fail(422,'Explain why the recorded receipt was wrong');
+  const targets=p.batchId?s.transactions.filter(x=>x.batchId===p.batchId):[p];
+  if(targets.some(q=>q.status!=='confirmed'||q.legacyFundId||Object.values(s.fundLinks).some(x=>x.paymentId===prefix+q.id)))fail(409,'A linked or previously corrected allocation blocks correction of this transfer');
+  const ledgers=targets.map(q=>r.trip.payments.find(x=>x.id===prefix+q.id&&confirmed(x)));if(ledgers.some(x=>!x))fail(409,'Confirmed ledger entry not found');
+  // Mark every allocation of one mistaken real transfer void. Preserve proof and audit.
+  targets.forEach((q,i)=>{ledgers[i].deleted=true;q.status='corrected';q.reason=reason;q.correctedAt=now();q.correctedBy=u.name;});
+  message=p.batchId?'Corrected combined transfer by '+p.actualPayer+' ('+targets.length+' allocations)':'Corrected mistaken payment record: '+p.from+' → '+p.to;
  }else if(action==='legacyFund'){
   manager(r,u);const p=r.trip.funds.find(p=>p.id===input.id&&!p.deleted);
   if(!p||own(s.fundLinks,p.id)||input.confirm!==true)fail(409,'Review and confirm an unreconciled legacy contribution');
@@ -245,4 +277,13 @@ export function updatePaymentCenter(r,u,input){
  guardRequestMembers(r,s);
  s.ops=[...s.ops,{op:input.op,uid:u.uid}].slice(-1000);
  return revise(r,u,message);
+}
+
+// Small account-specific summary; never includes transfer references, proof or other members' personal totals.
+export function paymentSummary(r,u){
+ const s=state(r), me=self(r,u), manage=isManager(r,u.uid);
+ const b=me?balances(r.trip)[me]||0:null;
+ const requests=requestList(s).filter(({round,q})=>!round.closedAt&&!stale(r,round)&&me===q.from).map(({round,q})=>({round:round.id,kind:round.type,title:round.title,due:round.due,to:q.to,amount:Math.max(0,q.amount-collected(s,q.id,'confirmed')-collected(s,q.id,'submitted'))})).filter(q=>q.amount>0);
+ const outcomes=s.transactions.filter(p=>p.from===me&&['confirmed','rejected','corrected'].includes(p.status)).slice(-10).map(p=>({id:p.id,status:p.status,amount:p.amount,at:p.correctedAt||p.reviewedAt||p.submittedAt}));
+ return {self:me||null,balance:b,requests,outcomes,verify:s.transactions.filter(p=>p.status==='submitted'&&(manage||p.to===me)).length};
 }

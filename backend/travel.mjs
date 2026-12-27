@@ -20,7 +20,7 @@ function fields(c,x){
  case 'notes':return {title:title(),note:note(),date:day(),pinned:bool(x.pinned)};
  case 'journey':return {title:title(),note:note(),date:day(),arrivalDate:date(x.arrivalDate||x.date),departure:time(x.departure),arrival:time(x.arrival)};
  case 'odometer':{const start=num(x.start,0,1e8),end=num(x.end,0,1e8);if(end<start)fail(422,'Ending reading must not be below starting reading');return {title:title(),date:day(),start,end,note:note()}}
- case 'bookings':return {title:title(),type:str(x.type,50,true),date:day(),end:date(x.end||x.date),reference:str(x.reference??'',200),note:note()};
+ case 'bookings':return {title:title(),type:str(x.type,50,true),date:day(),end:date(x.end||x.date),startTime:time(x.startTime||''),endTime:time(x.endTime||''),reference:str(x.reference??'',200),note:note()};
  case 'shopping':return {title:title(),note:note(),done:bool(x.done)};
  case 'private':{const amount=num(x.amount,1,1e12);if(!Number.isSafeInteger(amount))fail(422,'Invalid amount');return {title:title(),date:day(),amount,note:note()}}
  default:fail(422,'Invalid collection');

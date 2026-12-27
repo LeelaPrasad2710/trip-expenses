@@ -8,18 +8,20 @@ import {isDeepStrictEqual} from 'node:util';
 import {gzipSync} from 'node:zlib';
 import {openStore} from './store.mjs';
 import {authenticate} from './auth.mjs';
-import {validateTrip} from '../shared/domain.mjs';
+import {validateTrip,today} from '../shared/domain.mjs';
 import {roles as allowedRoles,hashToken,createInvitation,redeemInvitation,revokeInvitation,sharingState,ensureLinkedMembers,ownerProfile,revokeAccount,manageGroup} from './invitations.mjs';
 import {profileDefaults,validateProfile,profileForUser,contactsFor,timeline,assignDates,updateMember,linkOwner,resplitPlan,applyResplit,undoResplit,purgeTrip,cleanupDecision,recordPaymentProof,own} from './workspace-features.mjs';
-import {centerView,getPaymentProof,updatePaymentCenter,protectPaymentLedger} from './payment-center.mjs';
+import {centerView,getPaymentProof,updatePaymentCenter,protectPaymentLedger,paymentSummary} from './payment-center.mjs';
+import {coordinationView,updateCoordination,publicCoordination} from './coordination.mjs';
 import {travelView,updateTravel} from './travel.mjs';
 import {createMedia,mediaSummary,hasMedia} from './media.mjs';
 export const problem=(status,message)=>Object.assign(new Error(message),{status});
 const equal=isDeepStrictEqual;
 const paymentPublic=({proof,reference,...p})=>p;
-const publicTrip=(r,u)=>({...r.trip,payments:r.trip.payments.map(paymentPublic),funds:r.trip.funds.map(paymentPublic),role:r.acl[u],memberDates:timeline(r),deletedAt:r.deletedAt,undoAvailable:r.lastResplit?.rev===r.trip.rev,mediaSummary:mediaSummary(r),departureAt:r.travel?.departureAt||undefined,alcoholMembers:(r.travel?.alcoholMembers||[]).filter(m=>r.trip.members.includes(m)),groupNewCount:(r.groupHistory||[]).filter(x=>!r.lastResplit?.at||x.joinedAt>r.lastResplit.at).length,joinRequests:r.acl[u]==='owner'?Object.values(r.groupRequests||{}).filter(x=>r.invites?.[x.hash]&&(r.invites[x.hash].expires===null||r.invites[x.hash].expires>Date.now())).length:0});
+const dueBookings=r=>{const end=new Date(today()+'T00:00:00Z');end.setUTCDate(end.getUTCDate()+3);return (r.travel?.shared?.bookings||[]).filter(x=>x.date>=today()&&x.date<=end.toISOString().slice(0,10)).map(({id,title,date,startTime})=>({id,title,date,startTime})).slice(0,20)};
+const publicTrip=(r,u)=>({...r.trip,payments:r.trip.payments.map(paymentPublic),funds:r.trip.funds.map(paymentPublic),role:r.acl[u],paymentSummary:paymentSummary(r,{uid:u}),coordination:publicCoordination(r,{uid:u}),bookingReminders:dueBookings(r),pinnedNotes:(r.travel?.shared?.notes||[]).filter(x=>x.pinned).map(({id,title,note})=>({id,title,note})).slice(0,5),memberDates:timeline(r),deletedAt:r.deletedAt,undoAvailable:r.lastResplit?.rev===r.trip.rev,mediaSummary:mediaSummary(r),departureAt:r.travel?.departureAt||(r.trip.plannedDeparture?r.trip.start+"T"+r.trip.plannedDeparture+":00+05:30":undefined),alcoholMembers:(r.travel?.alcoholMembers||[]).filter(m=>r.trip.members.includes(m)),groupNewCount:(r.groupHistory||[]).filter(x=>!r.lastResplit?.at||x.joinedAt>r.lastResplit.at).length,joinRequests:r.acl[u]==='owner'?Object.values(r.groupRequests||{}).filter(x=>r.invites?.[x.hash]&&(r.invites[x.hash].expires===null||r.invites[x.hash].expires>Date.now())).length:0});
 const aclRole=(r,u)=>r&&Object.hasOwn(r.acl,u)?r.acl[u]:null;
-const knownFields=['id','name','location','start','end','budget','currency','members','handler','categories','options','categoryBudgets','expenses','payments','funds','checklist','itinerary','archived','completed','deleted','approvalRequired','cover','review','favorite'];
+const knownFields=['id','name','location','start','end','budget','currency','members','handler','categories','options','categoryBudgets','expenses','payments','funds','checklist','itinerary','archived','completed','deleted','approvalRequired','cover','review','favorite','plannedDeparture'];
 const clean=t=>Object.fromEntries(knownFields.filter(k=>Object.hasOwn(t,k)).map(k=>[k,t[k]]));
 function audit(t,action,u,previous=[]){return [...previous,{id:randomUUID(),action,by:u.name,time:new Date().toISOString()}].slice(-2000)}
 function validate(t){try{return validateTrip(t)}catch(e){throw problem(422,e.message)}}
@@ -61,7 +63,7 @@ function mutateTrip(record,input,user,op){
  ensureLinkedMembers(record,t);
  const added=t.expenses.filter(e=>!old?.expenses.some(x=>x.id===e.id)).length;
  const changedItems=old?t.expenses.filter(e=>old.expenses.some(x=>x.id===e.id&&!equal(x,e))):[];const addedItems=t.expenses.filter(e=>!old?.expenses.some(x=>x.id===e.id));const changed=changedItems.length;
- t.rev=(old?.rev||0)+1;t.logs=audit(t,!old?'Created trip':t.deleted!==old.deleted?(t.deleted?'Moved to recycle bin':'Restored trip'):added?('Added '+added+' expense(s): '+addedItems.map(e=>e.description).join(', ').slice(0,160)):changed?('Updated '+changed+' expense(s): '+changedItems.map(e=>e.description).join(', ').slice(0,160)):'Updated trip',user,old?.logs);
+ t.rev=(old?.rev||0)+1;t.logs=audit(t,!old?'Created trip':t.deleted!==old.deleted?(t.deleted?'Moved to recycle bin':'Restored trip'):added?('Added '+added+' expense(s): '+addedItems.map(e=>e.description).join(', ').slice(0,160)):changed?('Updated '+changed+' expense(s): '+changedItems.map(e=>{const prev=old.expenses.find(x=>x.id===e.id);return e.description+(prev.amount!==e.amount?' ('+prev.amount/100+' → '+e.amount/100+' '+t.currency+')':'')}).join(', ').slice(0,160)):'Updated trip',user,old?.logs);
  return {...record,trip:t,memberDates:assignDates(record,t),deletedAt:t.deleted?(record?.deletedAt||Date.now()):undefined,acl:record?.acl||{[user.uid]:'owner'},invites:record?.invites||{},accounts:record?.accounts||(record?{}:ownerProfile({trip:t},user)),ops:[...(record?.ops||[]),op].slice(-1000),...(record?.migration?{migration:record.migration}:{})};
 }
 export async function start({port=Number(process.env.PORT||4000),demo=process.env.APP_MODE!=='production',file,authenticateUser=authenticate,host=demo?'127.0.0.1':'0.0.0.0'}={}){
@@ -112,12 +114,14 @@ export async function start({port=Number(process.env.PORT||4000),demo=process.en
     const input=await body();if(!input||typeof input!=='object'||Array.isArray(input))throw problem(400,'Invalid invitation request');const {token,nickname}=input;if(typeof token!=='string'||!token||token.length>128)throw problem(400,'Invalid invitation');const hash=hashToken(token),tripId=await store.findInvite(hash);if(!tripId)throw problem(404,'Invitation expired or invalid');
     const actor=profileForUser(u,await store.getProfile(u.uid));const r=await store.mutate(tripId,r=>{const updated=redeemInvitation(r,actor,hash,nickname);validate(updated.trip);return updated});return send(200,aclRole(r,u.uid)?publicTrip(r,u.uid):{pending:true,tripName:r.trip.name});
    }
-   const m=route.match(/^\/api\/trips\/([a-zA-Z0-9_-]{1,100})(?:\/(invite|access|sharing|contacts|members|resplit|purge|payment-proof|group|travel|payment-center))?$/);
+   const m=route.match(/^\/api\/trips\/([a-zA-Z0-9_-]{1,100})(?:\/(invite|access|sharing|contacts|members|resplit|purge|payment-proof|group|travel|payment-center|coordination))?$/);
    if(m){const [,tripId,action]=m;
     if(!action&&req.method==='GET'){const r=await store.get(tripId);if(!aclRole(r,u.uid))throw problem(404,'Trip not found');return send(200,publicTrip(r,u.uid))}
     if(!action&&req.method==='PUT'){const {trip,op}=await body();if(!trip||trip.id!==tripId||typeof op!=='string'||op.length>100||!op)throw problem(400,'Invalid operation');const actor=profileForUser(u,await store.getProfile(u.uid));const r=await store.mutate(tripId,r=>{if(r&&!aclRole(r,u.uid))throw problem(404,'Trip not found');return mutateTrip(r,trip,actor,op)});return send(200,publicTrip(r,u.uid))}
     if(action==='payment-center'&&req.method==='GET'){const r=await store.get(tripId),proof=url.searchParams.get('proof');return send(200,proof?getPaymentProof(r,u,proof,url.searchParams.get('legacy')):centerView(r,u))}
     if(action==='payment-center'&&req.method==='POST'){const input=await body(),actor=profileForUser(u,await store.getProfile(u.uid));const next=await store.mutate(tripId,r=>updatePaymentCenter(r,actor,input));return send(200,{center:centerView(next,actor),trip:publicTrip(next,u.uid)})}
+    if(action==='coordination'&&req.method==='GET')return send(200,coordinationView(await store.get(tripId),u));
+    if(action==='coordination'&&req.method==='POST'){const input=await body(),actor=profileForUser(u,await store.getProfile(u.uid));const next=await store.mutate(tripId,r=>updateCoordination(r,actor,input));return send(200,coordinationView(next,actor))}
     if(action==='travel'&&req.method==='GET')return send(200,travelView(await store.get(tripId),u));
     if(action==='travel'&&req.method==='POST'){const input=await body(),actor=profileForUser(u,await store.getProfile(u.uid));const next=await store.mutate(tripId,r=>updateTravel(r,actor,input));return send(200,travelView(next,actor))}
     if(action==='contacts'&&req.method==='GET'){const r=await store.get(tripId);if(!aclRole(r,u.uid)||r.trip.deleted)throw problem(404,'Trip not found');return send(200,contactsFor(r,u.uid,await store.getProfiles(Object.keys(r.acl))))}

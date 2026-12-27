@@ -1,3 +1,4 @@
+import {goSection} from './navigation';
 import {test,expect} from '@playwright/test';
 import {newTrip,today,id,allocate} from '../../shared/domain.mjs';
 
@@ -5,7 +6,7 @@ test('mobile date inputs and itinerary, long checklist URL, advance request, con
  const names=['Leela (demo)','Nandini','Arjun','Priya','Meera','Shrey','Chethan','Navya','Teddy','Shree'];
  const trip=newTrip({id:'payments-layout-'+Date.now(),name:'Wayanad payments '+Date.now(),location:'Wayanad',members:names,handler:names[0],budget:8000000,checklist:[{id:id(),text:'Stay video - https://example.com/'+('verylongurlsegment'.repeat(12)),done:false}]});
  const result=await page.request.put('/api/trips/'+trip.id,{data:{trip,op:id()}});expect(result.ok()).toBeTruthy();
- await page.goto('/');await page.getByRole('button',{name:'Open '+trip.name,exact:true}).click();
+ await page.goto('/');await page.getByRole('button',{name:'Open '+trip.name,exact:true}).click();await goSection(page,'Expenses');
  await expect(page.getByRole('heading',{name:'Expense history'})).toBeVisible();
  async function noOverlap(a:string,b:string){
   const first=await page.locator(a).boundingBox(),second=await page.locator(b).boundingBox();
@@ -14,19 +15,19 @@ test('mobile date inputs and itinerary, long checklist URL, advance request, con
  }
  for(const width of [320,390,430,768,1240]){
   await page.setViewportSize({width,height:844});
-  await page.getByRole('button',{name:'Expenses',exact:true}).click();
+  await goSection(page,'Expenses');if(!await page.getByLabel('From date').isVisible())await page.getByRole('button',{name:'Filters',exact:true}).click();
   await noOverlap('input[aria-label="From date"]','input[aria-label="To date"]');
   expect(await page.locator('.expense-date-field input').evaluateAll(elements=>elements.every(el=>{const rect=el.getBoundingClientRect(),label=el.closest('label')!.getBoundingClientRect();return rect.width>90&&rect.left>=label.left-1&&rect.right<=label.right+1}))).toBeTruthy();
   await page.getByLabel('From date').fill('2026-12-31');await page.getByLabel('To date').fill('2026-12-01');await expect(page.getByText('From date must be on or before To date.')).toBeVisible();
   await page.getByRole('button',{name:'Clear',exact:true}).click();
-  await page.getByRole('button',{name:'Plan',exact:true}).click();await expect(page.getByRole('heading',{name:'Day-wise itinerary'})).toBeVisible();
+  await goSection(page,'Plan');await expect(page.getByRole('heading',{name:'Daily plan'})).toBeVisible();
   await noOverlap('.itinerary-fields input[type=date]','.itinerary-fields input[type=number]');
   await noOverlap('.checklist-text','.checklist-row .icon-button');
   expect(await page.locator('.plan-grid').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBeTruthy();
  }
  await page.setViewportSize({width:390,height:844});
- await page.getByRole('button',{name:'Settlements',exact:true}).click();
+ await goSection(page,'Payments');
  await expect(page.getByRole('heading',{name:'Trip payments'})).toBeVisible();
  await page.getByRole('button',{name:'Request advance',exact:true}).click();
  const dialog=page.getByRole('dialog');

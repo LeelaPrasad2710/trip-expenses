@@ -1,9 +1,10 @@
+import {goSection} from './navigation';
 import {test,expect} from '@playwright/test';
 test('sharing: auto-add invite, existing traveller selection, status, revoke and mobile layout',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  await page.goto('/');
  await page.getByRole('button',{name:'Open Coorg weekend'}).click();
- await page.getByRole('button',{name:'Sharing',exact:true}).click();
+ await goSection(page,'Invitations');
  await expect(page.getByRole('heading',{name:'Invite travellers'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Create link',exact:true})).toBeEnabled();
  await expect(page.getByLabel('Traveller to invite')).toHaveValue('new');
@@ -17,7 +18,7 @@ test('sharing: auto-add invite, existing traveller selection, status, revoke and
  await expect(dialog).toBeVisible();await dialog.getByRole('button',{name:'Join trip',exact:true}).click();
  await expect(dialog.getByRole('alert')).toContainText('already own');await dialog.getByRole('button',{name:'Close'}).click();
  await page.getByRole('button',{name:'Open Coorg weekend'}).click();
- await page.getByRole('button',{name:'Sharing',exact:true}).click();
+ await goSection(page,'Invitations');
  await expect(page.getByText('New traveller (auto-add)',{exact:true})).toBeVisible();
  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Revoke link'}).click();
  await expect(page.getByText('No pending invitations.')).toBeVisible();

@@ -11,7 +11,7 @@ export async function openStore({demo,file=process.env.DATA_FILE||'data/demo.jso
   let queue=Promise.resolve();
   return {
    // Ordinary workspace sync never needs private payment proofs or request history.
-   list:async uid=>Object.values(state).filter(r=>Object.hasOwn(r.acl,uid)).map(({paymentCenter,...r})=>structuredClone(r)),
+   list:async uid=>Object.values(state).filter(r=>Object.hasOwn(r.acl,uid)).map(r=>{const copy=structuredClone(r);if(copy.paymentCenter)copy.paymentCenter.transactions=copy.paymentCenter.transactions.map(({proof,proofHash,reference,...x})=>x);return copy}),
    getProfile:async uid=>Object.hasOwn(profiles,uid)?structuredClone(profiles[uid]):null,
    getProfiles:async uids=>Object.fromEntries(uids.filter(u=>Object.hasOwn(profiles,u)).map(u=>[u,structuredClone(profiles[u])])),
    setProfile(uid,profile){const task=queue.then(async()=>{const draft={...profiles,[uid]:profile};await fs.writeFile(profileFile+'.tmp',JSON.stringify(draft),{mode:0o600});await fs.rename(profileFile+'.tmp',profileFile);profiles=draft;return structuredClone(profile)});queue=task.catch(()=>{});return task},
@@ -34,7 +34,7 @@ export async function openStore({demo,file=process.env.DATA_FILE||'data/demo.jso
  CREATE TABLE IF NOT EXISTS trip_user_profiles (uid text PRIMARY KEY, profile jsonb NOT NULL);
  CREATE TABLE IF NOT EXISTS trip_media_previews (id text PRIMARY KEY, preview text NOT NULL);`);
  return {
-  list:async uid=>(await pool.query("SELECT record - 'paymentCenter' AS record FROM trip_workspace_v2 WHERE record->'acl' ? $1",[uid])).rows.map(r=>r.record),
+  list:async uid=>(await pool.query("SELECT CASE WHEN record ? 'paymentCenter' THEN jsonb_set(record, '{paymentCenter,transactions}', COALESCE((SELECT jsonb_agg(x - 'proof' - 'proofHash' - 'reference') FROM jsonb_array_elements(record->'paymentCenter'->'transactions') x), '[]'::jsonb)) ELSE record END AS record FROM trip_workspace_v2 WHERE record->'acl' ? $1",[uid])).rows.map(r=>r.record),
   getProfile:async uid=>(await pool.query('SELECT profile FROM trip_user_profiles WHERE uid=$1',[uid])).rows[0]?.profile||null,
   getProfiles:async uids=>Object.fromEntries((await pool.query('SELECT uid,profile FROM trip_user_profiles WHERE uid=ANY($1::text[])',[uids])).rows.map(r=>[r.uid,r.profile])),
   setProfile:async(uid,profile)=>{await pool.query('INSERT INTO trip_user_profiles(uid,profile) VALUES($1,$2) ON CONFLICT(uid) DO UPDATE SET profile=EXCLUDED.profile',[uid,JSON.stringify(profile)]);return profile},

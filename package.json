@@ -10,7 +10,7 @@
     "build": "vite build && node scripts/precache.mjs",
     "start": "node backend/server.js",
     "preview": "vite preview",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node scripts/run-tests.mjs",
     "typecheck": "tsc -p tsconfig.app.json --noEmit",
     "lint": "npm run typecheck",
     "test:e2e": "playwright test",

@@ -1,3 +1,4 @@
+import {goSection} from './navigation';
 import {test,expect} from '@playwright/test';
 import {newTrip,today,allocate} from '../../shared/domain.mjs';
 
@@ -33,12 +34,16 @@ test('trip cards retain full amounts; current/upcoming before completed; mobile 
  }))).toBeTruthy();
  await checkCards();
  const card=page.locator('.trip-card').filter({has:page.getByRole('heading',{name:current.name,exact:true})});
+ await card.scrollIntoViewIfNeeded();
  await expect(card.locator('.member-roster .member-chip')).toHaveCount(10);
+ await expect.poll(()=>contactRequests).toBeGreaterThan(0);
  await expect(card.locator('.avatar-image.is-loaded')).toHaveCount(2);
+ await card.getByRole('button',{name:'Member: Leela',exact:true}).click();
+ await expect(card.getByRole('status')).toHaveText('Leela');
+ await expect(card.getByRole('heading',{name:current.name,exact:true})).toBeVisible();
  await expect(card.locator('.budget-per-traveller-value strong')).toHaveText('₹11,000.00');
  await expect(card.getByText('10 participating travellers')).toBeVisible();
  await page.getByRole('button',{name:'Open '+current.name,exact:true}).click();
- await expect(page.getByRole('heading',{name:'Expense history'})).toBeVisible();
  await expect(page.locator('.detail-hero .member-roster .member-chip')).toHaveCount(10);
  await expect(page.locator('.budget-panel .budget-per-traveller-value strong')).toHaveText('₹11,000.00');
  await expect(page.locator('.detail-hero .avatar-image.is-loaded')).toHaveCount(2);
@@ -46,12 +51,12 @@ test('trip cards retain full amounts; current/upcoming before completed; mobile 
   const frame=img.closest('.avatar')!.getBoundingClientRect(),photo=img.getBoundingClientRect();
   return Math.abs(frame.width-frame.height)<=1&&photo.width<=frame.width&&photo.height<=frame.height&&getComputedStyle(img).objectFit==='cover'
  })).toBeTruthy();
- await page.getByRole('button',{name:'Members',exact:true}).click();
+ await goSection(page,'Members');
  await expect(page.getByText('Linked account',{exact:false}).first()).toBeVisible();
- await page.getByRole('button',{name:'Settlements',exact:true}).click();
+ await goSection(page,'Payments');
  await expect(page.getByRole('heading',{name:'Member balances',exact:true})).toBeVisible();
  expect(contactRequests).toBe(1);
- await page.getByRole('button',{name:'Expenses',exact:true}).click();
+ await goSection(page,'Expenses');await page.getByRole('button',{name:'Filters',exact:true}).click();
  for(const width of [320,390,430]){
   await page.setViewportSize({width,height:844});
   await expect(page.getByRole('heading',{name:'Expense history'})).toBeVisible();

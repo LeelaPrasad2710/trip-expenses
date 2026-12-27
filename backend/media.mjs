@@ -104,9 +104,13 @@ export function createMedia({store,demo,file}){
   if(!action&&req.method==='GET'){
    void expire(record,u);
    const requested=url.searchParams.get('kind'),kind=['bill','booking','note'].includes(requested)?requested:'photo',parentId=url.searchParams.get('parentId'),filter=url.searchParams.get('filter')||'all',page=Math.max(0,Math.min(1000,Number(url.searchParams.get('page'))||0)),limit=24;
-   const list=items(record).filter(a=>a.kind===kind&&(!parentId||a.parentId===parentId)&&(ready(a)||a.uid===u.uid||role(record,u)==='owner')&&(kind!=='bill'||filter==='all'||ready(a)&&billStatus(a)===filter)).sort((a,b)=>b.createdAt-a.createdAt);
+   const source=items(record).filter(a=>a.kind===kind&&(!parentId||a.parentId===parentId)&&(ready(a)||a.uid===u.uid||role(record,u)==='owner')&&(kind!=='bill'||filter==='all'||ready(a)&&billStatus(a)===filter));
+   const uploadDay=a=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(a.createdAt));
+   const photoDate=url.searchParams.get('date')||'',uploader=url.searchParams.get('uploader')||'';
+   const list=source.filter(a=>kind!=='photo'||(!photoDate||uploadDay(a)===photoDate)&&(!uploader||a.uploader===uploader)).sort((a,b)=>b.createdAt-a.createdAt);
+   const dates=kind==='photo'?[...new Set(source.map(uploadDay))].sort().reverse():[],uploaders=kind==='photo'?[...new Set(source.map(a=>a.uploader))].sort():[];
    const slice=list.slice(page*limit,(page+1)*limit),previews=await store.getMediaPreviews(slice.filter(ready).map(a=>a.id));
-   send(200,{storage:configured(record),mode:provider.mode,settings:settings(record),summary:mediaSummary(record),total:list.length,page,limit,files:slice.map(a=>({...publicAsset(record,u,a),preview:previews[a.id]})),owner:role(record,u)==='owner',uploadAllowed:configured(record)&&role(record,u)!=='viewer'&&uploadable(record)});return true;
+   send(200,{storage:configured(record),mode:provider.mode,settings:settings(record),summary:mediaSummary(record),total:list.length,page,limit,dates,uploaders,photoBytes:source.filter(a=>a.kind==='photo').reduce((n,a)=>n+a.size,0),files:slice.map(a=>({...publicAsset(record,u,a),preview:previews[a.id]})),owner:role(record,u)==='owner',uploadAllowed:configured(record)&&role(record,u)!=='viewer'&&uploadable(record)});return true;
   }
   if(action==='chunk'&&req.method==='PUT'){
    mayUpload(record,u);requireStorage(record);const id=url.searchParams.get('id'),start=Number(url.searchParams.get('offset'));const bytes=await rawBody(req);let result;

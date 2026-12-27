@@ -83,6 +83,7 @@ export function validateTrip(t){
   if(!t.categoryBudgets||Object.entries(t.categoryBudgets).some(([k,v])=>!t.categories.includes(k)||!nonnegative(v)))fail('Invalid category budget');
   if(!t.options||typeof t.options!=='object'||Array.isArray(t.options)||Object.entries(t.options).some(([k,v])=>!t.categories.includes(k)||!Array.isArray(v)||v.length>50||v.some(x=>!str(x,100))))fail('Invalid subcategories');
   if(['archived','completed','deleted','approvalRequired'].some(k=>typeof t[k]!=='boolean'))fail('Invalid trip status');
+  if(t.plannedDeparture!==undefined&&t.plannedDeparture!==''&&(typeof t.plannedDeparture!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(t.plannedDeparture)))fail('Invalid departure time');
   if(t.cover&&!(str(t.cover,1500)||typeof t.cover==='string'&&t.cover.length<=180000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(t.cover)))fail('Invalid cover');
   if(!uniqueId(t.expenses)||t.expenses.length>10000||!uniqueId(t.payments)||!uniqueId(t.funds)||!uniqueId(t.checklist)||!uniqueId(t.itinerary))fail('Invalid trip records');
   const validMap=(m,n)=>m&&typeof m==='object'&&!Array.isArray(m)&&Object.entries(m).every(([k,v])=>t.members.includes(k)&&nonnegative(v))&&sum(m)===n;
@@ -97,7 +98,7 @@ export function validateTrip(t){
     if(e.receipt&&(!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(e.receipt)||e.receipt.length>750000))fail('Receipt must be a small JPG, PNG or WebP');
   }
   for(const task of t.checklist)if(!str(task.text,500)||typeof task.done!=='boolean')fail('Invalid checklist');
-  for(const item of t.itinerary)if(!str(item.text,500)||!date(item.date)||!nonnegative(item.estimate))fail('Invalid itinerary');
+  for(const item of t.itinerary)if(!str(item.text,500)||!date(item.date)||!nonnegative(item.estimate)||[item.startTime,item.endTime].some(x=>x!==undefined&&x!==''&&(typeof x!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(x)))||item.startTime&&item.endTime&&item.startTime>item.endTime||item.done!==undefined&&typeof item.done!=='boolean')fail('Invalid itinerary');
   for(const p of [...t.payments,...t.funds]){if(!positive(p.amount)||!t.members.includes(p.from)||!t.members.includes(p.to)||p.from===p.to||!date(p.date)||typeof p.confirmed!=='boolean')fail('Invalid payment');if(p.reference&&!str(p.reference,100)||p.proof&&(!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(p.proof)||p.proof.length>500000))fail('Invalid payment proof');}
   return t;
 }

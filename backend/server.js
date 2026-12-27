@@ -4,17 +4,20 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {gzipSync} from 'node:zlib';
 import {openStore} from './store.mjs';
 import {authenticate} from './auth.mjs';
 import {validateTrip} from '../shared/domain.mjs';
 import {roles as allowedRoles,hashToken,createInvitation,redeemInvitation,revokeInvitation,sharingState,ensureLinkedMembers,ownerProfile,revokeAccount,manageGroup} from './invitations.mjs';
 import {profileDefaults,validateProfile,profileForUser,contactsFor,timeline,assignDates,updateMember,linkOwner,resplitPlan,applyResplit,undoResplit,purgeTrip,cleanupDecision,recordPaymentProof,own} from './workspace-features.mjs';
+import {centerView,getPaymentProof,updatePaymentCenter,protectPaymentLedger} from './payment-center.mjs';
 import {travelView,updateTravel} from './travel.mjs';
 import {createMedia,mediaSummary,hasMedia} from './media.mjs';
 export const problem=(status,message)=>Object.assign(new Error(message),{status});
-const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-const publicTrip=(r,u)=>({...r.trip,role:r.acl[u],memberDates:timeline(r),deletedAt:r.deletedAt,undoAvailable:r.lastResplit?.rev===r.trip.rev,mediaSummary:mediaSummary(r),departureAt:r.travel?.departureAt||undefined,alcoholMembers:(r.travel?.alcoholMembers||[]).filter(m=>r.trip.members.includes(m)),groupNewCount:(r.groupHistory||[]).filter(x=>!r.lastResplit?.at||x.joinedAt>r.lastResplit.at).length,joinRequests:r.acl[u]==='owner'?Object.values(r.groupRequests||{}).filter(x=>r.invites?.[x.hash]&&(r.invites[x.hash].expires===null||r.invites[x.hash].expires>Date.now())).length:0});
+const equal=isDeepStrictEqual;
+const paymentPublic=({proof,reference,...p})=>p;
+const publicTrip=(r,u)=>({...r.trip,payments:r.trip.payments.map(paymentPublic),funds:r.trip.funds.map(paymentPublic),role:r.acl[u],memberDates:timeline(r),deletedAt:r.deletedAt,undoAvailable:r.lastResplit?.rev===r.trip.rev,mediaSummary:mediaSummary(r),departureAt:r.travel?.departureAt||undefined,alcoholMembers:(r.travel?.alcoholMembers||[]).filter(m=>r.trip.members.includes(m)),groupNewCount:(r.groupHistory||[]).filter(x=>!r.lastResplit?.at||x.joinedAt>r.lastResplit.at).length,joinRequests:r.acl[u]==='owner'?Object.values(r.groupRequests||{}).filter(x=>r.invites?.[x.hash]&&(r.invites[x.hash].expires===null||r.invites[x.hash].expires>Date.now())).length:0});
 const aclRole=(r,u)=>r&&Object.hasOwn(r.acl,u)?r.acl[u]:null;
 const knownFields=['id','name','location','start','end','budget','currency','members','handler','categories','options','categoryBudgets','expenses','payments','funds','checklist','itinerary','archived','completed','deleted','approvalRequired','cover','review','favorite'];
 const clean=t=>Object.fromEntries(knownFields.filter(k=>Object.hasOwn(t,k)).map(k=>[k,t[k]]));
@@ -29,6 +32,13 @@ function mutateTrip(record,input,user,op){
  if(old&&input.rev!==old.rev)throw problem(409,'Trip changed on another device. Refresh before retrying.');
  if(!old&&input.rev!==0)throw problem(409,'Trip no longer exists');
  const t=clean(input);
+ // Proofs/references are served only through the authorized proof endpoint. Preserve
+ // historical private fields when an ordinary expense/settings edit round-trips a trip.
+ if(old)for(const k of ['payments','funds'])if(Array.isArray(t[k]))t[k]=t[k].map(p=>{
+  const before=old[k].find(x=>x.id===p.id);
+  if(!before)return p;
+  return {...p,...(p.proof===undefined&&before.proof!==undefined?{proof:before.proof}:{}),...(p.reference===undefined&&before.reference!==undefined?{reference:before.reference}:{})};
+ });
  if(old&&role==='contributor'){
   for(const k of knownFields.filter(k=>k!=='expenses'))if(!equal(t[k],old[k]))throw problem(403,'Contributors can only manage their own expenses');
   for(const e of old.expenses){const after=t.expenses?.find(x=>x.id===e.id);if(!after||(!equal(after,e)&&(e.createdBy!==user.uid||e.locked||after.approved!==e.approved||after.locked!==e.locked)))throw problem(403,'Cannot change another member’s, approved-state or locked expense');}
@@ -47,6 +57,7 @@ function mutateTrip(record,input,user,op){
   return {...e,createdBy:prev?.createdBy||user.uid,createdAt:prev?.createdAt||new Date().toISOString(),approved:role==='contributor'&&!prev?!t.approvalRequired:Boolean(e.approved)};
  });
  validate(t);
+ protectPaymentLedger(record,t);
  ensureLinkedMembers(record,t);
  const added=t.expenses.filter(e=>!old?.expenses.some(x=>x.id===e.id)).length;
  const changedItems=old?t.expenses.filter(e=>old.expenses.some(x=>x.id===e.id&&!equal(x,e))):[];const addedItems=t.expenses.filter(e=>!old?.expenses.some(x=>x.id===e.id));const changed=changedItems.length;
@@ -101,10 +112,12 @@ export async function start({port=Number(process.env.PORT||4000),demo=process.en
     const input=await body();if(!input||typeof input!=='object'||Array.isArray(input))throw problem(400,'Invalid invitation request');const {token,nickname}=input;if(typeof token!=='string'||!token||token.length>128)throw problem(400,'Invalid invitation');const hash=hashToken(token),tripId=await store.findInvite(hash);if(!tripId)throw problem(404,'Invitation expired or invalid');
     const actor=profileForUser(u,await store.getProfile(u.uid));const r=await store.mutate(tripId,r=>{const updated=redeemInvitation(r,actor,hash,nickname);validate(updated.trip);return updated});return send(200,aclRole(r,u.uid)?publicTrip(r,u.uid):{pending:true,tripName:r.trip.name});
    }
-   const m=route.match(/^\/api\/trips\/([a-zA-Z0-9_-]{1,100})(?:\/(invite|access|sharing|contacts|members|resplit|purge|payment-proof|group|travel))?$/);
+   const m=route.match(/^\/api\/trips\/([a-zA-Z0-9_-]{1,100})(?:\/(invite|access|sharing|contacts|members|resplit|purge|payment-proof|group|travel|payment-center))?$/);
    if(m){const [,tripId,action]=m;
     if(!action&&req.method==='GET'){const r=await store.get(tripId);if(!aclRole(r,u.uid))throw problem(404,'Trip not found');return send(200,publicTrip(r,u.uid))}
     if(!action&&req.method==='PUT'){const {trip,op}=await body();if(!trip||trip.id!==tripId||typeof op!=='string'||op.length>100||!op)throw problem(400,'Invalid operation');const actor=profileForUser(u,await store.getProfile(u.uid));const r=await store.mutate(tripId,r=>{if(r&&!aclRole(r,u.uid))throw problem(404,'Trip not found');return mutateTrip(r,trip,actor,op)});return send(200,publicTrip(r,u.uid))}
+    if(action==='payment-center'&&req.method==='GET'){const r=await store.get(tripId),proof=url.searchParams.get('proof');return send(200,proof?getPaymentProof(r,u,proof,url.searchParams.get('legacy')):centerView(r,u))}
+    if(action==='payment-center'&&req.method==='POST'){const input=await body(),actor=profileForUser(u,await store.getProfile(u.uid));const next=await store.mutate(tripId,r=>updatePaymentCenter(r,actor,input));return send(200,{center:centerView(next,actor),trip:publicTrip(next,u.uid)})}
     if(action==='travel'&&req.method==='GET')return send(200,travelView(await store.get(tripId),u));
     if(action==='travel'&&req.method==='POST'){const input=await body(),actor=profileForUser(u,await store.getProfile(u.uid));const next=await store.mutate(tripId,r=>updateTravel(r,actor,input));return send(200,travelView(next,actor))}
     if(action==='contacts'&&req.method==='GET'){const r=await store.get(tripId);if(!aclRole(r,u.uid)||r.trip.deleted)throw problem(404,'Trip not found');return send(200,contactsFor(r,u.uid,await store.getProfiles(Object.keys(r.acl))))}
@@ -112,7 +125,7 @@ export async function start({port=Number(process.env.PORT||4000),demo=process.en
     if(action==='members'&&req.method==='POST'){const input=await body();if(!input||typeof input!=='object')throw problem(422,'Invalid member request');const actor=profileForUser(u,await store.getProfile(u.uid));const r=await store.mutate(tripId,r=>input.action==='linkOwner'?linkOwner(r,actor,input):updateMember(r,actor,input));return send(200,publicTrip(r,u.uid))}
     if(action==='resplit'&&req.method==='POST'){const input=await body();if(!input||typeof input!=='object')throw problem(422,'Invalid resplit');if(input.action==='preview'){const r=await store.get(tripId);return send(200,resplitPlan(r,u,input).preview)}const r=await store.mutate(tripId,r=>input.action==='apply'?applyResplit(r,u,input):input.action==='undo'?undoResplit(r,u,input):(()=>{throw problem(422,'Unknown resplit action')})());return send(200,publicTrip(r,u.uid))}
     if(action==='purge'&&req.method==='POST'){const input=await body();await store.mutate(tripId,r=>{if(hasMedia(r)&&aclRole(r,u.uid)==='owner')throw problem(409,'Clear trip files in the deleted trip’s Gallery first');return purgeTrip(r,u,input?.confirm)});return send(200,{removed:[tripId]})}
-    if(action==='payment-proof'&&req.method==='POST'){const input=await body();if(!input||typeof input!=='object')throw problem(422,'Invalid payment proof');const r=await store.mutate(tripId,r=>recordPaymentProof(r,u,input));return send(200,publicTrip(r,u.uid))}
+    if(action==='payment-proof'&&req.method==='POST'){const input=await body();if(!input||typeof input!=='object')throw problem(422,'Invalid payment proof');const r=await store.mutate(tripId,r=>{if(r?.paymentCenter&&aclRole(r,u.uid))throw problem(409,'Use Trip payments to submit payment proof');return recordPaymentProof(r,u,input)});return send(200,publicTrip(r,u.uid))}
 
     if(action==='group'&&req.method==='POST'){const input=await body();if(!input||typeof input!=='object')throw problem(422,'Invalid group action');await store.mutate(tripId,r=>{const next=manageGroup(r,u,input);validate(next.trip);return next});return send(200,{ok:true})}
     if(action==='invite'&&req.method==='POST'){const input=await body();if(!input||typeof input!=='object'||Array.isArray(input))throw problem(400,'Invalid invitation request');if(input.revokeId!==undefined){await store.mutate(tripId,r=>revokeInvitation(r,u,input.revokeId));return send(200,{ok:true})}let result;await store.mutate(tripId,r=>{result=createInvitation(r,u,input);return r});return send(201,result);}

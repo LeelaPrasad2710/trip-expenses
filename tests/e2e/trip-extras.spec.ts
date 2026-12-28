@@ -1,0 +1,83 @@
+import {test,expect} from '@playwright/test';
+import {newTrip,today,id} from '../../shared/domain.mjs';
+import {goSection} from './navigation';
+test('cash tracker, active countdown, unclipped profile tooltip, icon hints and private document upload/download/delete',async({page})=>{
+ const names=['Leela (demo)','Nandini'],trip=newTrip({name:'Extras '+Date.now(),members:names,handler:names[0],budget:1000000,start:today(),end:today()});
+ expect((await page.request.put('/api/trips/'+trip.id,{data:{trip,op:id()}})).ok()).toBeTruthy();
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto('/');await page.getByRole('button',{name:'Open '+trip.name,exact:true}).click();
+ await expect(page.locator('.trip-title-row .trip-countdown')).toContainText('Trip ends in');
+ await page.getByRole('button',{name:'Member: Nandini',exact:true}).first().hover();
+ const tooltip=page.locator('.avatar-balance-popup');await expect(tooltip).toBeVisible();
+ expect(await tooltip.evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.right<=innerWidth&&el.scrollWidth<=el.clientWidth+1&&[...el.querySelectorAll('.avatar-balance-lines div')].every(x=>x.scrollWidth<=x.clientWidth+1)})).toBeTruthy();
+ await page.getByRole('button',{name:'Add cash',exact:true}).click();
+ const dialog=page.getByRole('dialog');await dialog.getByLabel('Cash amount').fill('5000');await dialog.getByLabel('Cash reason').fill('Opening cash');await dialog.getByRole('button',{name:'Record cash movement'}).click();
+ await expect(page.locator('.cash-stats > div').last()).toContainText('₹5,000.00');
+ await goSection(page,'Expenses');await page.getByRole('button',{name:'Add expense',exact:true}).first().click();
+ await dialog.getByLabel('Description').fill('Cash food');await dialog.getByLabel('Amount',{exact:true}).fill('123.45');
+ await dialog.getByLabel('Payment method',{exact:true}).selectOption('Cash');await dialog.getByRole('button',{name:'Save expense',exact:true}).click();
+ await expect(page.locator('.cash-stats > div').last()).toContainText('₹4,876.55');
+ await expect(page.getByRole('button',{name:'Delete expense',exact:true})).toHaveAttribute('title','Delete expense');
+ await goSection(page,'Overview');
+ await expect(page.locator('.compact-trip-stats .stat').nth(1)).toContainText('₹123.45');
+ await expect(page.locator('.cash-stats > div').last()).toContainText('₹4,876.55');
+ await page.getByRole('button',{name:'Open profile',exact:true}).click();
+ const upload=page.getByLabel('Upload private document');
+ await expect(upload).toBeEnabled();
+ const filename='test-'+Date.now()+'.pdf';
+ const bytes=Buffer.from('%PDF-1.4\nDemo test file\n%%EOF');
+ await upload.setInputFiles({name:filename,mimeType:'application/pdf',buffer:bytes});
+ const row=page.locator('.private-document-row').filter({hasText:filename});await expect(row).toBeVisible();
+ const download=page.waitForEvent('download');await row.getByRole('button',{name:'Download '+filename,exact:true}).click();
+ expect((await download).suggestedFilename()).toBe(filename);
+ page.once('dialog',d=>d.accept());await row.getByRole('button',{name:'Delete '+filename,exact:true}).click();
+ await expect(row).toHaveCount(0);
+});
+
+test('cash allocation and no-login UPI payment page',async({page})=>{
+ const {upiPaymentPage}=await import('../../shared/upi-payment.mjs');
+ const names=['Leela (demo)','Nandini'],trip=newTrip({name:'Cash allocation '+Date.now(),members:names,handler:names[0],budget:7150000,cashBudget:2150000,start:today(),end:today()});
+ expect((await page.request.put('/api/trips/'+trip.id,{data:{trip,op:id()}})).ok()).toBeTruthy();
+ await page.goto('/');await page.getByRole('button',{name:'Open '+trip.name,exact:true}).click();
+ await expect(page.locator('.funding-card').nth(0)).toContainText('₹21,500.00');
+ await expect(page.locator('.funding-card').nth(1)).toContainText('₹50,000.00');
+ await expect(page.locator('.funding-card').nth(2)).toContainText('₹71,500.00');
+ await page.getByRole('button',{name:'Edit trip',exact:true}).click();
+ await page.getByLabel('Cash portion of total budget (optional)').fill('20000');
+ await expect(page.getByText('Online / non-cash: ₹51,500.00')).toBeVisible();
+ await page.getByRole('button',{name:'Save changes',exact:true}).click();
+ await expect(page.locator('.funding-card').nth(1)).toContainText('₹51,500.00');
+ // Verify the public page and its intent without opening a real payment app.
+ await page.goto(upiPaymentPage('http://127.0.0.1:4011','demo@upi','Demo Recipient',188750));
+ await expect(page.getByRole('heading',{name:'Pay with UPI'})).toBeVisible();
+ await expect(page.getByText('₹1,887.50',{exact:true})).toBeVisible();
+ await expect(page.getByText('demo@upi',{exact:true})).toBeVisible();
+ const intent=new URL((await page.getByRole('link',{name:'Open UPI app'}).getAttribute('href'))!);
+ expect(intent.searchParams.get('pa')).toBe('demo@upi');expect(intent.searchParams.get('am')).toBe('1887.50');
+ await page.goto('/pay.html#pa=bad&pn=Demo&am=1.00');
+ await expect(page.getByRole('alert')).toContainText('invalid');
+ await expect(page.getByRole('link',{name:'Open UPI app'})).not.toBeVisible();
+});
+
+test('WhatsApp group and member reminders contain individual raw UPI instructions rather than local tracking links',async({page})=>{
+ const names=['Leela (demo)','Nandini','Arjun'],trip=newTrip({name:'UPI share '+Date.now(),members:names,handler:names[0],budget:300000,start:today(),end:today()});
+ expect((await page.request.put('/api/trips/'+trip.id,{data:{trip,op:id()}})).ok()).toBeTruthy();
+ // Use fictional account details and intercept window.open; no messages or payments are sent.
+ await page.route('**/api/trips/'+trip.id+'/contacts',r=>r.fulfill({json:names.map((name,i)=>({member:name,name,linked:true,self:i===0,...(i===0?{upi:'fictional@upi'}:{})}))}));
+ await page.addInitScript(()=>{window.open=((url:string|URL|undefined)=>{(window as any).__testSharedUrl=String(url);return null}) as typeof window.open});
+ await page.goto('/');await page.getByRole('button',{name:'Open '+trip.name,exact:true}).click();
+ await goSection(page,'Payments');
+ await page.getByRole('button',{name:'Request advance',exact:true}).click();
+ const dialog=page.getByRole('dialog');await dialog.getByLabel('Advance for Nandini').fill('1000');await dialog.getByLabel('Advance for Arjun').fill('1887.50');
+ await dialog.getByRole('button',{name:'Create & get group link'}).click();
+ const round=page.locator('.pay-round').first();
+ await expect(round).toBeVisible();await expect(round.getByRole('button',{name:'Share to WhatsApp group'})).toBeEnabled();
+ await round.getByRole('button',{name:'Share to WhatsApp group'}).click();
+ const sent=await page.evaluate(()=>String((window as any).__testSharedUrl));
+ const message=new URL(sent).searchParams.get('text')!;
+ expect(message).toContain('DEMO / TEST DATA');expect(message).toContain('am=1000.00');expect(message).toContain('am=1887.50');expect(message).toContain('pa=fictional%40upi');
+ expect(message.match(/upi:\/\/pay\?/g)).toHaveLength(2);expect(message).not.toMatch(/localhost|127\.0\.0\.1|\?payment=/);
+ await round.locator('.pay-request').filter({hasText:'Nandini'}).getByRole('button',{name:'Remind payer'}).click();
+ const individual=new URL(await page.evaluate(()=>String((window as any).__testSharedUrl))).searchParams.get('text')!;
+ expect(individual).toContain('am=1000.00');expect(individual).not.toContain('am=1887.50');expect(individual).not.toMatch(/localhost|127\.0\.0\.1|\?payment=/);
+});

@@ -58,6 +58,13 @@ export function settle(b){
   while(i<debt.length&&j<credit.length){const n=Math.min(debt[i].v,credit[j].v);if(n)out.push({from:debt[i].m,to:credit[j].m,amount:n});debt[i].v-=n;credit[j].v-=n;if(!debt[i].v)i++;if(!credit[j].v)j++;}
   return out;
 }
+// Match opposite partner balances first, then settle the remaining balances.
+export function coupleRoutes(balances,couples=[],handler){
+ const b={...balances},pairs=[];
+ for(const c of couples){const [a,d]=c.members;if(b[a]*b[d]<0){const from=b[a]<0?a:d,to=from===a?d:a,amount=Math.min(-b[from],b[to]);pairs.push({from,to,amount});b[from]+=amount;b[to]-=amount}}
+ if(handler&&Object.hasOwn(b,handler))return [...pairs,...Object.entries(b).filter(([m,v])=>m!==handler&&v!==0).map(([m,v])=>v<0?{from:m,to:handler,amount:-v}:{from:handler,to:m,amount:v})];
+ return [...pairs,...settle(b)];
+}
 export function status(t){return t.deleted?'Deleted':t.archived?'Archived':t.completed?'Completed':today()<t.start?'Upcoming':today()>t.end?'Completed':'Ongoing'}
 // Active trips first; upcoming by nearest start, closed trips by latest end.
 export function sortTrips(trips){
@@ -79,6 +86,7 @@ const uniqueStrings=(a,max)=>Array.isArray(a)&&a.length<=max&&new Set(a).size===
 const uniqueId=a=>Array.isArray(a)&&new Set(a.map(x=>x.id)).size===a.length&&a.every(x=>str(x.id,100)&&x.id);
 export function validateTrip(t){
   if(!t||!str(t.id,100)||!t.id||!str(t.name,120)||!t.name.trim()||!str(t.location,160)||!date(t.start)||!date(t.end)||t.start>t.end||!nonnegative(t.budget)||!['INR','USD','EUR','GBP','AED','SGD','THB','AUD','CAD','JPY'].includes(t.currency))fail('Check trip name, dates, budget and currency');
+  if(t.cashBudget!==undefined&&(!nonnegative(t.cashBudget)||t.cashBudget>t.budget))fail('Cash budget must be between zero and the total trip budget');
   if(!uniqueStrings(t.members,100)||!t.members.length||!t.members.includes(t.handler)||!uniqueStrings(t.categories,100)||!t.categories.length)fail('Add unique members, categories and a money handler');
   if(!t.categoryBudgets||Object.entries(t.categoryBudgets).some(([k,v])=>!t.categories.includes(k)||!nonnegative(v)))fail('Invalid category budget');
   if(!t.options||typeof t.options!=='object'||Array.isArray(t.options)||Object.entries(t.options).some(([k,v])=>!t.categories.includes(k)||!Array.isArray(v)||v.length>50||v.some(x=>!str(x,100))))fail('Invalid subcategories');
@@ -92,6 +100,7 @@ export function validateTrip(t){
     if(!positive(e.amount)||!date(e.date)||!str(e.description,500)||!e.description.trim()||!t.categories.includes(e.category)||!methods.includes(e.method)||!['expense','refund'].includes(e.kind)||!validMap(e.split,e.amount)||!validMap(e.paid,e.amount))fail('Expense amount, date, member split and paid amount must be valid and match');
     if(e.comments&&(!Array.isArray(e.comments)||e.comments.length>200||e.comments.some(c=>!str(c.text,1000)||!str(c.by,128)||!str(c.time,100))))fail('Invalid comments');
     if(e.recurrence&&(!['weekly','monthly'].includes(e.recurrence)||!date(e.nextDue)))fail('Invalid recurring schedule');
+    if((e.vehicleId!==undefined||e.vehicleName!==undefined)&&(!str(e.vehicleId,100)||!str(e.vehicleName,200)||e.category!=='Transport'))fail('Invalid vehicle');
     if(e.splitMode&&!['equal','custom','percent','ratio'].includes(e.splitMode)||e.splitScope&&!['auto','manual'].includes(e.splitScope))fail('Invalid split metadata');
     if(e.note&&!str(e.note,2000))fail('Invalid note');
     if(e.receiptMediaId&&!/^[a-zA-Z0-9_-]{1,100}$/.test(e.receiptMediaId))fail('Invalid original bill reference');

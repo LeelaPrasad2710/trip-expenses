@@ -1,4 +1,4 @@
-﻿import {goSection} from './navigation';
+import {goSection} from './navigation';
 import {test,expect} from '@playwright/test';
 test('travel tools work without background GPS, allow manual notes, check-ins and private expenses',async({page,context})=>{
  const trips=await (await page.request.get('/api/trips')).json();
@@ -26,4 +26,3 @@ test('travel tools work without background GPS, allow manual notes, check-ins an
  expect(ledger.expenses).toHaveLength(0);expect(JSON.stringify(ledger)).not.toContain('Personal souvenir');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBeTruthy();
 });
-

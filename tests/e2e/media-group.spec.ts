@@ -1,4 +1,4 @@
-﻿import {goSection} from './navigation';
+import {goSection} from './navigation';
 import {test,expect} from '@playwright/test';
 
 test('local gallery retains original, bill is reviewed before recording, and group link is reusable',async({page})=>{
@@ -31,4 +31,3 @@ test('local gallery retains original, bill is reviewed before recording, and gro
  await page.getByRole('button',{name:'Create group link'}).click();
  await expect(page.getByLabel('Group invitation link')).toHaveValue(/invite=/);
 });
-

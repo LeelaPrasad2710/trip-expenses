@@ -3,7 +3,7 @@ import {totals,balances,today,activeExpenses} from '../shared/domain.mjs';
 import {own,isManager,fail} from './workspace-features.mjs';
 const role=(r,u)=>own(r?.acl,u.uid);
 const access=(r,u)=>{if(!role(r,u)||r.trip.deleted)fail(404,'Trip not found')};
-const kinds=['tasks','polls','rooms','vehicles','announcements','groups','vendors','plan','emergency'];
+const kinds=['tasks','polls','rooms','vehicles','announcements','groups','couples','vendors','plan','emergency'];
 const state=r=>r.coordination||{version:0,records:[],attendance:{},packing:{}};
 const txt=(v,n=200,required=false)=>{if(typeof v!=='string'||v.length>n||required&&!v.trim())fail(422,'Enter valid text');return v.trim()};
 const amount=v=>{if(!Number.isSafeInteger(v)||v<0||v>1e12)fail(422,'Invalid amount');return v};
@@ -34,6 +34,7 @@ function fields(r,k,v){
  if(k==='tasks')return {...base,assignee:textMember(r,v.assignee),date:date(v.date),category:['Packing','Shopping','Booking','Driving','Cooking','Other'].includes(v.category)?v.category:'Other',done:v.done===true};
  if(k==='polls'){if(!Array.isArray(v.options)||v.options.length<2||v.options.length>8)fail(422,'Enter 2–8 choices');const options=v.options.map(x=>txt(x,100,true));if(new Set(options).size!==options.length)fail(422,'Use different choices');return {...base,options}}
  if(k==='rooms'||k==='vehicles'){const list=members(r,v.members);const capacity=Number(v.capacity);if(!Number.isInteger(capacity)||capacity<1||capacity>100||list.length>capacity)fail(422,'Capacity must fit the selected people');return {...base,members:list,capacity}}
+ if(k==='couples'){const list=members(r,v.members);if(list.length!==2)fail(422,'Choose two different partners');return {...base,members:list}}
  if(k==='groups'){const list=members(r,v.members);if(!list.length)fail(422,'Choose group members');return {...base,members:list}}
  if(k==='vendors'){const total=amount(v.total),paid=amount(v.paid);if(paid>total)fail(422,'Paid amount cannot exceed booking total');return {...base,total,paid,date:date(v.date),reference:txt(v.reference||'',200)}}
  if(k==='plan')return {...base,total:amount(v.total),category:txt(v.category||'',100,true)};
@@ -62,13 +63,13 @@ export function updateCoordination(r,u,input){
    if(old?.kind!=='tasks'||!manage&&old.uid!==u.uid&&old.assignee!==me)fail(403,'Only assigned member, author or manager can mark done');old.done=!old.done;old.updatedAt=now();
   }else{
    const k=old?.kind||input.kind;if(!kinds.includes(k))fail(422,'Invalid record type');
-   if(['announcements','rooms','vehicles','groups','vendors','plan'].includes(k)&&!manage)fail(403,'Only trip managers can manage these records');
+   if(['announcements','rooms','vehicles','groups','couples','vendors','plan'].includes(k)&&!manage)fail(403,'Only trip managers can manage these records');
    if(old&&old.uid!==u.uid&&(k==='emergency'||!manage))fail(403,'Only the author can change this record');
    if(action==='delete'&&old)s.records=s.records.filter(x=>x.id!==old.id);
    else if(action==='save'){
     if(!old&&s.records.length>=1000)fail(422,'Trip record limit reached');
     const f=fields(r,k,input.item||{});if(k==='polls'&&old&&Object.keys(old.votes||{}).length&&JSON.stringify(f.options)!==JSON.stringify(old.options))fail(409,'Choices cannot change after someone voted');
-    if(k==='rooms'||k==='vehicles')if(s.records.some(x=>x.kind===k&&x.id!==old?.id&&x.members.some(m=>f.members.includes(m))))fail(422,'A member is already assigned to another '+(k==='rooms'?'room':'vehicle'));
+    if(k==='rooms'||k==='vehicles'||k==='couples')if(s.records.some(x=>x.kind===k&&x.id!==old?.id&&x.members.some(m=>f.members.includes(m))))fail(422,'A member is already assigned to another '+(k==='rooms'?'room':k==='vehicles'?'vehicle':'couple'));
     const x={...f,kind:k,id:old?.id||randomUUID(),uid:old?.uid||u.uid,author:old?.author||u.name,createdAt:old?.createdAt||now(),updatedAt:now(),...(k==='polls'?{votes:old?.votes||{}}:{})};
     s.records=old?s.records.map(y=>y.id===old.id?x:y):[...s.records,x];
    }else fail(422,'Invalid action');
@@ -78,5 +79,5 @@ export function updateCoordination(r,u,input){
 }
 export function publicCoordination(r,u){
  const s=state(r);
- return {groups:s.records.filter(x=>x.kind==='groups').map(x=>({id:x.id,title:x.title,members:x.members.filter(m=>r.trip.members.includes(m))})),announcements:s.records.filter(x=>x.kind==='announcements').slice(-5).map(x=>({id:x.id,title:x.title,note:x.note,updatedAt:x.updatedAt})),dueVendors:s.records.filter(x=>x.kind==='vendors'&&x.total>x.paid&&x.date&&x.date<=today()).length};
+ return {vehicles:s.records.filter(x=>x.kind==='vehicles').map(({id,title,members})=>({id,title,members})),couples:s.records.filter(x=>x.kind==='couples').map(({id,title,members})=>({id,title,members})),groups:s.records.filter(x=>x.kind==='groups').map(x=>({id:x.id,title:x.title,members:x.members.filter(m=>r.trip.members.includes(m))})),announcements:s.records.filter(x=>x.kind==='announcements').slice(-5).map(x=>({id:x.id,title:x.title,note:x.note,updatedAt:x.updatedAt})),dueVendors:s.records.filter(x=>x.kind==='vendors'&&x.total>x.paid&&x.date&&x.date<=today()).length};
 }

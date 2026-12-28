@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
-import {activeExpenses,allocate,balances,settle,today,totals,validateTrip,methods} from '../shared/domain.mjs';
+import {activeExpenses,allocate,balances,coupleRoutes,today,totals,validateTrip,methods} from '../shared/domain.mjs';
 import {own,isManager,fail} from './workspace-features.mjs';
 
 const prefix='pc-';
@@ -8,6 +8,7 @@ const setLink=(s,id,value)=>Object.defineProperty(s.fundLinks,id,{value,writable
 const maxAmount=1000000000000;
 const maxProof=200000,maxProofTotal=6000000;
 const hash=value=>createHash('sha256').update(value).digest('hex');
+const transferMethods=[...methods,'Old credit offset'];
 const modes=['hybrid','centralized','individual'];
 const dateOk=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
 const validAmount=v=>Number.isSafeInteger(v)&&v>0&&v<=maxAmount;
@@ -56,15 +57,14 @@ export function memberBalances(r){
 function stableMap(m){return Object.entries(m).sort(([a],[b])=>a.localeCompare(b))}
 export function basis(r){
  const t=r.trip;
- return hash(JSON.stringify({currency:t.currency,handler:t.handler,mode:state(r).mode,members:t.members,
+ return hash(JSON.stringify({currency:t.currency,handler:t.handler,mode:state(r).mode,members:t.members,...((r.coordination?.records||[]).some(x=>x.kind==='couples')?{couples:r.coordination.records.filter(x=>x.kind==='couples').map(x=>x.members)}:{}),
   expenses:activeExpenses(t).map(e=>[e.id,e.kind,e.amount,stableMap(e.paid),stableMap(e.split)]).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))),
   payments:t.payments.filter(confirmed).map(p=>[p.id,p.from,p.to,p.amount]).sort((a,b)=>a[0].localeCompare(b[0]))}));
 }
 export function settlementRoutes(r){
  const b=balances(r.trip),h=r.trip.handler;
  if(Object.values(b).some(v=>!Number.isSafeInteger(v))||Object.values(b).reduce((n,v)=>n+v,0)!==0)fail(422,'Balances exceed safe range or do not reconcile');
- if(state(r).mode==='centralized')return Object.entries(b).filter(([m,v])=>m!==h&&v!==0).map(([m,v])=>v<0?{from:m,to:h,amount:-v}:{from:h,to:m,amount:v});
- return settle(b);
+ return coupleRoutes(b,(r.coordination?.records||[]).filter(x=>x.kind==='couples'),state(r).mode==='centralized'?h:undefined);
 }
 export function validateRoutes(r,routes){
  if(!Array.isArray(routes)||routes.length>200||routes.some(p=>!routeOk(r,p))||new Set(routes.map(pairKey)).size!==routes.length)fail(422,'Use unique transfers between different trip members with valid positive amounts');
@@ -79,7 +79,7 @@ export function validateRoutes(r,routes){
  if(r.trip.members.some(m=>!Number.isSafeInteger(expected[m])||expected[m]!==-b[m]))fail(422,'Transfers must settle every member’s exact current balance');
  return routes.map(p=>({from:p.from,to:p.to,amount:p.amount}));
 }
-function stale(r,round){return round.type==='final'&&round.basis!==basis(r)}
+function stale(r,round){return ['final','balance'].includes(round.type)&&round.basis!==basis(r)}
 function requestView(r,u,s,round,q,isStale){
  const paid=collected(s,q.id,'confirmed'),submitted=collected(s,q.id,'submitted');
  const rejected=s.transactions.some(p=>p.requestId===q.id&&p.status==='rejected');const lastPaidDate=s.transactions.filter(p=>p.requestId===q.id&&p.status==='confirmed').map(p=>p.date).sort().at(-1);
@@ -95,7 +95,7 @@ function transactionView(r,u,p){
 export function centerView(r,u){
  canRead(r,u);const s=state(r);const fingerprint=basis(r);
  const rounds=s.rounds.map(round=>{
-  const isStale=round.type==='final'&&round.basis!==fingerprint;
+  const isStale=['final','balance'].includes(round.type)&&round.basis!==fingerprint;
   return {...round,stale:isStale,requests:round.requests.map(q=>requestView(r,u,s,round,q,isStale))};
  });
  const legacy=(p,fund=false)=>{const {proof,reference,...v}=p;const link=fund&&own(s.fundLinks,p.id);return {...v,reference:proofAccess(r,u,p)?reference:undefined,hasProof:!!proof,canReadProof:!!proof&&proofAccess(r,u,p),fundLink:link||undefined,canReview:!p.deleted&&canApprove(r,u,p)&&own(r.acl,u.uid)!=='viewer'&&!r.trip.archived,canSubmitProof:!fund&&pending(p)&&(isManager(r,u.uid)||self(r,u)===p.from)&&own(r.acl,u.uid)!=='viewer'&&!r.trip.archived}};
@@ -127,7 +127,7 @@ function makeRound(r,s,u,input,type,lines){
  if(s.rounds.length>=200||requestList(s).length+lines.length>5000)fail(422,'Payment request history limit reached');
  const title=typeof input.title==='string'?input.title.trim():'';if(!title||title.length>100)fail(422,'Enter a request title up to 100 characters');
  if(!dateOk(input.due))fail(422,'Choose a valid due date');
- const round={id:randomUUID(),type,title,due:input.due,createdAt:now(),createdBy:u.name,requests:lines.map(p=>({...p,id:randomUUID()})),...(type==='final'?{basis:basis(r)}:{})};
+ const round={id:randomUUID(),type,title,due:input.due,createdAt:now(),createdBy:u.name,requests:lines.map(p=>({...p,id:randomUUID()})),...(['final','balance'].includes(type)?{basis:basis(r)}:{})};
  s.rounds.push(round);return round;
 }
 function closeRound(round,u){round.closedAt=now();round.closedBy=u.name}
@@ -163,6 +163,12 @@ export function updatePaymentCenter(r,u,input){
  if(action==='settings'){
   manager(r,u);if(!modes.includes(input.mode)||!participant(r,input.handler))fail(422,'Choose a valid payment mode and money handler');
   message='Payment settings: '+s.mode+' / '+r.trip.handler+' → '+input.mode+' / '+input.handler;s.mode=input.mode;r.trip.handler=input.handler;
+ }else if(action==='request-one'){
+  const {from,to,amount}=input;if(!routeOk(r,{from,to,amount})||!isManager(r,u.uid)&&self(r,u)!==to)fail(403,'Only a recipient or manager can request money');
+  const kind=input.kind==='advance'?'advance':'balance';if(kind==='advance'){manager(r,u);if(to!==r.trip.handler)fail(422,'Advance must go to the trip handler');if(activeFinal(s))fail(409,'Close the final request first')}else{const b=balances(r.trip);if(b[from]>=0||b[to]<=0||amount>Math.min(-b[from],b[to]))fail(422,'Amount exceeds current payable or receivable balance');if(activeFinal(s))fail(409,'Use the published final payment requests instead')}
+  if(requestList(s).some(({round,q})=>!round.closedAt&&!stale(r,round)&&q.from===from&&q.to===to&&q.amount>collected(s,q.id,'confirmed')))fail(409,'An unpaid request already exists for this pair');
+  if(kind==='balance'){const outstanding=requestList(s).filter(({round,q})=>round.type==='balance'&&!round.closedAt&&!stale(r,round)).map(({q})=>({...q,amount:Math.max(0,q.amount-collected(s,q.id,'confirmed'))}));const b=balances(r.trip);if(amount+outstanding.filter(q=>q.from===from).reduce((n,q)=>n+q.amount,0)>-b[from]||amount+outstanding.filter(q=>q.to===to).reduce((n,q)=>n+q.amount,0)>b[to])fail(409,'Existing requests already reserve some of this balance')}
+  makeRound(r,s,u,{title:(kind==='advance'?'Advance from '+from:'Payment from '+from).slice(0,100),due:today()},kind,[{from,to,amount}]);message='Requested '+kind+' payment from '+from+' to '+to;
  }else if(action==='advance'){
   manager(r,u);if(activeFinal(s))fail(409,'Close the final settlement round before requesting another advance');
   if(!Array.isArray(input.lines)||!input.lines.length||input.lines.length>r.trip.members.length||input.lines.some(p=>!routeOk(r,p)||p.to!==(input.collector||r.trip.handler))||new Set(input.lines.map(p=>p.from)).size!==input.lines.length)fail(422,'Select travellers and positive advance amounts, excluding the handler');
@@ -185,7 +191,7 @@ export function updatePaymentCenter(r,u,input){
   if(!Array.isArray(input.allocations)||input.allocations.length<2||input.allocations.length>r.trip.members.length||new Set(input.allocations.map(x=>x?.requestId)).size!==input.allocations.length||!validAmount(input.total))fail(422,'Select at least two different requests and the actual total received');
   const lines=input.allocations.map(x=>{const q=round.requests.find(q=>q.id===x.requestId);if(!q||!routeOk(r,{from:q.from,to:q.to,amount:x.amount})||x.amount>q.amount-collected(s,q.id,'confirmed')-collected(s,q.id,'submitted'))fail(409,'A request is invalid or exceeds the available amount');return {...q,amount:x.amount}});
   if(new Set(lines.map(x=>x.from)).size!==lines.length||new Set(lines.map(x=>x.to)).size!==1||!lines.some(x=>x.from===input.actualPayer)||lines.reduce((n,x)=>n+x.amount,0)!==input.total)fail(422,'Allocate the exact actual total across distinct members paying the same collector; actual payer must be included');
-  if(!dateOk(input.date)||input.date>today()||!methods.includes(input.method))fail(422,'Choose actual payment date and method');
+  if(!dateOk(input.date)||input.date>today()||!transferMethods.includes(input.method))fail(422,'Choose actual payment date and method');
   const reference=typeof input.reference==='string'?input.reference.trim():'',proof=input.proof??'';
   if(reference.length>100||proof&&!proofValid(proof)||input.method!=='Cash'&&!reference&&!proof)fail(422,'Use one reference and/or screenshot for the actual transfer');
   if(s.transactions.length+lines.length>3000||proof&&s.transactions.reduce((n,p)=>n+(p.proof?.length||0),0)+proof.length>maxProofTotal)fail(422,'Trip payment history/proof limit reached');
@@ -199,22 +205,24 @@ export function updatePaymentCenter(r,u,input){
   }
   if(round.type==='final')round.basis=basis(r);
   message='Verified combined transfer by '+input.actualPayer+' allocated to '+lines.length+' members';
- }else if(action==='submit'||action==='manual'){
+ }else if(action==='submit'||action==='manual'||action==='received'||action==='direct'){
   const existing=findRequest(s,input.requestId);
-  if(action==='submit'&&!existing)fail(404,'Payment request not found');
+  if((action==='submit'||input.requestId)&&!existing)fail(404,'Payment request not found');
   if(action==='manual'){manager(r,u);if(input.confirmActual!==true)fail(422,'Confirm the actual transfer took place');if(input.requestId&&!existing)fail(404,'Payment request not found')}
   const from=existing?.q.from??input.from,to=existing?.q.to??input.to,amount=input.amount;
   if(!routeOk(r,{from,to,amount}))fail(422,'Choose distinct members and a valid amount');
-  if(!isManager(r,u.uid)&&self(r,u)!==from)fail(403,'Only the payer can submit their payment');
+  if(action==='received'){if(!canApprove(r,u,{to})||input.confirmActual!==true||input.confirmReceipt!==true)fail(403,'Only the recipient or a manager can confirm receipt')}else if(!isManager(r,u.uid)&&self(r,u)!==from)fail(403,'Only the payer can submit their payment');
+  if(action==='direct'&&input.confirmActual!==true)fail(422,'Confirm actual payment');
   if(existing){const {round,q}=existing;const available=q.amount-collected(s,q.id,'confirmed')-collected(s,q.id,'submitted');
    if(round.closedAt||stale(r,round)||amount>available)fail(409,'Request is closed, outdated, or the amount exceeds the outstanding payable amount. Refresh first.');
-  }else if(!['advance','settlement','refund'].includes(input.kind))fail(422,'Choose a payment type');
+  }else if(['direct','received'].includes(action)&&requestList(s).some(({round,q})=>!round.closedAt&&!stale(r,round)&&q.from===from&&q.to===to&&q.amount>collected(s,q.id,'confirmed')))fail(409,'Use the existing payment request for this pair');else if(!['advance','settlement','refund'].includes(input.kind))fail(422,'Choose a payment type');
 
   if(!existing&&activeFinal(s)&&input.confirmActual!==true)fail(409,'An unrequested payment will invalidate the final plan. Confirm an actual transfer.');
-  if(!dateOk(input.date)||input.date>today()||!methods.includes(input.method))fail(422,'Enter actual payment date (not in the future) and method');
+  if(!dateOk(input.date)||input.date>today()||!transferMethods.includes(input.method))fail(422,'Enter actual payment date (not in the future) and method');
   const reference=typeof input.reference==='string'?input.reference.trim():'',proof=input.proof??'';
+  if(input.method==='Old credit offset'&&!reference)fail(422,'Enter the agreed credit offset reference');
   if(reference.length>100||proof&&!proofValid(proof))fail(422,'Use a short reference and/or a compressed screenshot (up to 200 KB encoded)');
-  if(input.method!=='Cash'&&!reference&&!proof)fail(422,'Attach a payment reference or screenshot');
+  if(input.method!=='Cash'&&!reference&&!proof)fail(422,'Attach a payment reference, offset agreement reference or screenshot');
   if(!reference&&!proof&&input.method==='Cash'&&input.confirmActual!==true)fail(422,'Confirm that cash actually changed hands');
   if(s.transactions.length>=3000||proof&&s.transactions.reduce((n,p)=>n+(p.proof?.length||0),0)+proof.length>maxProofTotal)fail(422,'Trip payment proof/history storage limit reached. Use a payment reference instead of a new screenshot.');
   const proofHash=ensureUniqueProof(r,s,{reference,proof});
@@ -223,8 +231,8 @@ export function updatePaymentCenter(r,u,input){
   s.transactions.push(p);message='Submitted '+kind+' payment: '+from+' → '+to+'; awaiting receipt confirmation';
   // Actual receipt must be explicitly verified. A payer cannot confirm their own
   // payment unless acting as a manager recording a verified offline transaction.
-  if(action==='manual'&&input.confirmReceipt===true){
-   const round=existing?.round,wasFresh=round&&round.type==='final'&&!stale(r,round);
+  if((action==='manual'||action==='received')&&input.confirmReceipt===true){
+   const round=existing?.round,wasFresh=round&&['final','balance'].includes(round.type)&&!stale(r,round);
    message=putConfirmed(r,s,p,u,'Manually verified');if(wasFresh)round.basis=basis(r);
   }
  }else if(action==='review'){
@@ -232,7 +240,7 @@ export function updatePaymentCenter(r,u,input){
   if(!p||p.status!=='submitted')fail(409,'Only submitted payments can be reviewed');
   if(!canApprove(r,u,p))fail(403,'Only the recipient or an owner/admin can verify receipt');
   if(input.confirm!==true||!['confirm','reject'].includes(input.decision))fail(422,'Confirm your review decision');
-  const {round}=findRequest(s,p.requestId)||{},wasFresh=round&&round.type==='final'&&!round.closedAt&&!stale(r,round);
+  const {round}=findRequest(s,p.requestId)||{},wasFresh=round&&['final','balance'].includes(round.type)&&!round.closedAt&&!stale(r,round);
   if(input.decision==='confirm'){message=putConfirmed(r,s,p,u);if(wasFresh)round.basis=basis(r)}
   else{const reason=typeof input.reason==='string'?input.reason.trim():'';if(!reason||reason.length>200)fail(422,'Enter a rejection reason');p.status='rejected';p.reviewedBy=u.name;p.reviewedAt=now();p.reason=reason;message='Rejected submitted payment: '+p.from+' → '+p.to}
  }else if(action==='correct'){
@@ -283,7 +291,7 @@ export function updatePaymentCenter(r,u,input){
 export function paymentSummary(r,u){
  const s=state(r), me=self(r,u), manage=isManager(r,u.uid);
  const b=me?balances(r.trip)[me]||0:null;
- const requests=requestList(s).filter(({round,q})=>!round.closedAt&&!stale(r,round)&&me===q.from).map(({round,q})=>({round:round.id,kind:round.type,title:round.title,due:round.due,to:q.to,amount:Math.max(0,q.amount-collected(s,q.id,'confirmed')-collected(s,q.id,'submitted'))})).filter(q=>q.amount>0);
+ const requests=requestList(s).filter(({round,q})=>!round.closedAt&&!stale(r,round)&&me===q.from).map(({round,q})=>({round:round.id,kind:round.type,title:round.title,due:round.due,at:round.createdAt,to:q.to,amount:Math.max(0,q.amount-collected(s,q.id,'confirmed')-collected(s,q.id,'submitted'))})).filter(q=>q.amount>0);
  const outcomes=s.transactions.filter(p=>p.from===me&&['confirmed','rejected','corrected'].includes(p.status)).slice(-10).map(p=>({id:p.id,status:p.status,amount:p.amount,at:p.correctedAt||p.reviewedAt||p.submittedAt}));
  return {self:me||null,balance:b,requests,outcomes,verify:s.transactions.filter(p=>p.status==='submitted'&&(manage||p.to===me)).length};
 }

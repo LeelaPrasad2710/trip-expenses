@@ -38,7 +38,7 @@ test('mobile date inputs and itinerary, long checklist URL, advance request, con
  await round.locator('.pay-request').filter({hasText:'Nandini'}).getByRole('button',{name:'Record payment',exact:true}).click();
  await page.getByRole('dialog').getByLabel('Actual amount paid').fill('4000');
  await page.getByRole('dialog').getByLabel('Reference / UTR').fill('TEST-ADVANCE-001');
- await page.getByRole('dialog').getByLabel('This money actually changed hands (not just a request).').check();
+ await page.getByRole('dialog').getByLabel('This payment or agreed credit offset actually occurred.').check();
  await page.getByRole('dialog').getByLabel('I have verified the recipient received this exact amount; confirm it now. Otherwise await verification.').check();
  await page.getByRole('dialog').getByRole('button',{name:'Record confirmed payment',exact:true}).click();
  await expect(round.getByText('Partially paid',{exact:true})).toBeVisible();

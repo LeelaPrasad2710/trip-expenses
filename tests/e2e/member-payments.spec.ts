@@ -1,4 +1,5 @@
 import {goSection} from './navigation';
+import {newTrip,id,today} from '../../shared/domain.mjs';
 import {test,expect} from '@playwright/test';
 test('profile persists, member dates and resplit preview are available, permanent deletion requires explicit confirmation',async({page})=>{
  await page.goto('/');
@@ -18,7 +19,9 @@ test('profile persists, member dates and resplit preview are available, permanen
  await page.getByLabel('UPI ID (optional)').fill('');
  await page.getByRole('button',{name:'Save profile'}).click();
  await expect(page.getByText('Profile saved.',{exact:false})).toBeVisible();
- await page.reload();await page.getByRole('button',{name:'Open Coorg weekend'}).click();
+ const trip=newTrip({name:'Member resplit '+Date.now(),members:['Leela (demo)','Alice','New guest'],handler:'Leela (demo)',start:today(),end:today(),expenses:[{id:id(),date:today(),description:'Old expense',category:'Food',method:'Cash',kind:'expense',amount:10000,paid:{'Leela (demo)':10000},split:{'Leela (demo)':5000,Alice:5000},approved:true,splitMode:'equal',splitScope:'auto'}]});
+ expect((await page.request.put('/api/trips/'+trip.id,{data:{trip,op:id()}})).ok()).toBeTruthy();
+ await page.reload();await page.getByRole('button',{name:'My trips',exact:true}).first().click();await page.getByRole('button',{name:'Open '+trip.name}).click();
  await goSection(page,'Members');
  await expect(page.getByRole('heading',{name:'Members',exact:true})).toBeVisible();
  await page.getByRole('button',{name:'Resplit expenses',exact:true}).click();

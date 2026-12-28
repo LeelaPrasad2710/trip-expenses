@@ -16,6 +16,17 @@ test('trip cards retain full amounts; current/upcoming before completed; mobile 
   expect(result.ok()).toBeTruthy();created.push(trip);
  }
  const future=created[1],current=created[2],target=current.id;
+ // Keep this exact request-count check independent of earlier browser tests.
+ // The shared test server accumulates trips; a larger roster can legitimately
+ // trigger eviction from the bounded six-trip cache.
+ const fixtureIds=new Set(created.map(t=>t.id));
+ await page.route('**/api/trips',async route=>{
+  if(route.request().method()!=='GET')return route.continue();
+  const response=await route.fetch();
+  if(!response.ok())return route.fulfill({response});
+  const trips=await response.json();
+  await route.fulfill({response,json:trips.filter((t:{id:string})=>fixtureIds.has(t.id))});
+ });
  let contactRequests=0;
  await page.route('**/api/trips/*/contacts',async route=>{
   if(route.request().url().includes('/'+target+'/contacts')){
@@ -45,7 +56,7 @@ test('trip cards retain full amounts; current/upcoming before completed; mobile 
  await expect(card.getByText('10 participating travellers')).toBeVisible();
  await page.getByRole('button',{name:'Open '+current.name,exact:true}).click();
  await expect(page.locator('.detail-hero .member-roster .member-chip')).toHaveCount(10);
- await expect(page.locator('.budget-panel .budget-per-traveller-value strong')).toHaveText('₹11,000.00');
+ await expect(page.locator('.compact-trip-stats .stat').last().locator('strong')).toHaveText('₹11,000.00');
  await expect(page.locator('.detail-hero .avatar-image.is-loaded')).toHaveCount(2);
  expect(await page.locator('.detail-hero .avatar-image.is-loaded').first().evaluate(img=>{
   const frame=img.closest('.avatar')!.getBoundingClientRect(),photo=img.getBoundingClientRect();

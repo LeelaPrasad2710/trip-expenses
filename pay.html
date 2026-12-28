@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta name="color-scheme" content="light dark">
+<title>Pay with UPI · TripLedger</title>
+<link rel="stylesheet" href="/src/pay.css">
+</head>
+<body>
+<main>
+<header><img src="/icon.svg" alt="" width="36" height="36"><strong>TripLedger</strong></header>
+<h1>Pay with UPI</h1>
+<p id="invalid" role="alert">Checking the payment details…</p>
+<section id="payment" hidden>
+  <div class="amount" id="amount"></div>
+  <p>Pay to <strong id="recipient"></strong></p>
+  <div class="upi"><span>UPI ID</span><strong id="upi"></strong><button type="button" id="copy">Copy UPI ID</button></div>
+  <a id="pay" class="primary">Open UPI app</a>
+  <a id="gpay" class="secondary" hidden>Open Google Pay</a>
+  <p class="hint">On compatible phones, open your UPI app (PhonePe, Google Pay or another installed app). If the button does not work in WhatsApp, open this page in your phone browser or copy the UPI ID into your payment app and enter the amount shown.</p>
+  <p class="warning">Verify the recipient's name and amount in your payment app. This is a static payment instruction, not a live balance or verified receipt. Do not pay again if already paid. TripLedger does not collect UPI PINs or process the transfer. Confirm the payment with the recipient afterward.</p>
+  <p id="status" role="status"></p>
+</section>
+</main>
+<script type="module" src="/src/pay.ts"></script>
+</body>
+</html>

@@ -120,3 +120,42 @@ export function recordPaymentProof(r,u,input){
  r.trip.payments=r.trip.payments.map(x=>x.id===p.id?{...x,reference,proof,proofAt:new Date().toISOString()}:x);
  validateTrip(r.trip);return revise(r,u,'Submitted payment proof for '+p.from+' → '+p.to+'; awaiting confirmation');
 }
+
+// A removed traveller is excluded from participation, but real payer/transfer identities
+// are retained whenever required by the ledger. No payment is fabricated or erased.
+export function removeMember(r,u,input){
+ if(own(r?.acl,u.uid)!=='owner')fail(403,'Only the owner can remove a traveller');
+ manager(r,u);if(input.rev!==r.trip.rev)fail(409,'Trip changed. Refresh and try again');
+ const t=r.trip,m=input.member,dates=timeline(r);
+ const roster=t.members.filter(x=>x!==m&&dates[x].from<=t.end&&!(dates[x]?.left&&dates[x].left<=t.start));
+ if(!t.members.includes(m)||!roster.length||m===t.handler||own(r.accounts,u.uid)?.member===m)fail(422,'Keep at least one traveller; change the handler first and never remove the owner');
+ if(dates[m].left&&dates[m].left<=t.start)fail(409,'Traveller already removed from participation');
+ const locked=t.expenses.some(e=>e.locked&&Object.hasOwn(e.split,m));
+ if(locked)fail(409,'Unlock expenses containing this traveller before removal');
+ const historic=t.expenses.some(e=>Object.hasOwn(e.paid,m)&&(e.paid[m]!==0||e.locked))||[...t.payments,...t.funds,...(r.paymentCenter?.transactions||[]),...(r.paymentCenter?.rounds||[]).flatMap(x=>x.requests)].some(p=>p.from===m||p.to===m||p.actualPayer===m);
+ const all=input.all===true;let count=0;
+ const expenses=t.expenses.map(e=>{
+  if(e.locked)return e;
+  const ordinary=(!e.splitMode||e.splitMode==='equal')&&equalSplit(e)&&(e.splitScope==='auto'||!e.splitScope&&activeForDate(t,dates,e.date).every(x=>Object.hasOwn(e.split,x)));
+  if(!Object.hasOwn(e.split,m)&&!(all&&!e.deleted&&!e.draft&&ordinary))return e;
+  const existing=Object.keys(e.split).filter(x=>x!==m&&roster.includes(x));
+  const selected=all&&ordinary?roster:(existing.length?existing:roster);
+  const weights=Object.fromEntries(selected.map(x=>[x,!ordinary&&existing.length?e.split[x]||0:1]));
+  if(!Object.values(weights).some(x=>x>0))for(const x of selected)weights[x]=1;
+  const split=allocate(e.amount,weights);const paid={...e.paid};if(!historic&&paid[m]===0)delete paid[m];
+  count++;return {...e,split,paid,splitMode:ordinary||!existing.length?'equal':'ratio'};
+ }).map(e=>{if(!historic&&Object.hasOwn(e.paid,m)){const paid={...e.paid};delete paid[m];return {...e,paid}}return e});
+ const next={...t,members:historic?t.members: t.members.filter(x=>x!==m),expenses};
+ validateTrip(next);
+ const preview={rev:t.rev,member:m,count,retained:historic,remaining:roster.length,before:balances(t),after:balances(next)};
+ if(input.action==='previewRemove')return preview;
+ if(input.confirm!==true)fail(422,'Review the removal and confirm');
+ r.trip=next;r.memberDates=dates;if(historic)set(r.memberDates,m,{from:t.start,left:t.start});else delete r.memberDates[m];
+ for(const [uid,a] of Object.entries(r.accounts||{}))if(a.member===m){delete r.acl[uid];delete r.accounts[uid]}
+ for(const [key,i] of Object.entries(r.invites||{}))if(i.member===m)delete r.invites[key];
+ if(r.coordination){r.coordination.records=r.coordination.records.filter(x=>x.kind!=='couples'||!x.members.includes(m)).map(x=>({...x,...(x.members?{members:x.members.filter(v=>v!==m)}:{}),...(x.assignee===m?{assignee:''}:{})}));delete r.coordination.attendance?.[m];r.coordination.version++}
+ if(r.travel?.alcoholMembers)r.travel.alcoholMembers=r.travel.alcoholMembers.filter(x=>x!==m);
+ for(const round of r.paymentCenter?.rounds||[])if(!round.closedAt&&round.requests.some(q=>(q.from===m||q.to===m)&&q.amount>(r.paymentCenter.transactions||[]).filter(p=>p.requestId===q.id&&p.status==='confirmed').reduce((n,p)=>n+p.amount,0))){round.closedAt=new Date().toISOString();round.closedBy=u.name}
+ r.groupHistory=(r.groupHistory||[]).filter(x=>x.member!==m);delete r.lastResplit;
+ return revise(r,u,'Removed '+m+' from participation; recalculated '+count+' expense(s)'+(historic?'; retained historical payment identity':''));
+}

@@ -35,6 +35,22 @@ test('contact failure never keeps old media and revoked trips are removed',async
 });
 
 
+test('open-trip contact cache survives concurrent preview requests, still expires and revokes',async()=>{
+ let now=0,calls=0;
+ const waiting=new Map();
+ const cache=createContactCache(id=>{calls++;return new Promise(resolve=>waiting.set(id,resolve))},{max:2,ttl:25,now:()=>now});
+ const release=cache.hold('open');
+ const open=cache.load('open'),a=cache.load('a'),b=cache.load('b'),c=cache.load('c');
+ await Promise.resolve();waiting.get('open')(['open']);await open;
+ for(const [key,pending] of [['a',a],['b',b],['c',c]]){waiting.get(key)([key]);await pending}
+ assert.deepEqual(cache.peek('open'),['open']);assert.deepEqual(await cache.load('open'),['open']);assert.equal(calls,4);
+ now=26;assert.equal(cache.peek('open'),undefined);
+ const updated=cache.load('open');await Promise.resolve();waiting.get('open')(['fresh']);await updated;
+ assert.deepEqual(cache.peek('open'),['fresh']);
+ cache.retain(['c']);assert.equal(cache.peek('open'),undefined);
+ release();release(); // Release is safe even after revocation.
+});
+
 test('budget per traveller: full scheduled roster, exact minor-unit rounding, zero members and no mutation',()=>{
  const names=Array.from({length:10},(_,i)=>'Traveller '+(i+1));
  const t=newTrip({name:'Wayanad',start:'2026-12-31',end:'2027-01-03',budget:8000000,members:names,handler:names[0]});

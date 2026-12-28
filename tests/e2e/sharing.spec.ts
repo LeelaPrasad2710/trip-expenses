@@ -17,7 +17,8 @@ test('sharing: auto-add invite, existing traveller selection, status, revoke and
  const dialog=page.getByRole('dialog',{name:'Join a shared trip'});
  await expect(dialog).toBeVisible();await dialog.getByRole('button',{name:'Join trip',exact:true}).click();
  await expect(dialog.getByRole('alert')).toContainText('already own');await dialog.getByRole('button',{name:'Close'}).click();
- await page.getByRole('button',{name:'Open Coorg weekend'}).click();
+ // Closing the invite restores the current trip instead of returning to Home.
+ await expect(page.getByRole('navigation',{name:'Trip sections'})).toBeVisible();
  await goSection(page,'Invitations');
  await expect(page.getByText('New traveller (auto-add)',{exact:true})).toBeVisible();
  page.once('dialog',d=>d.accept());await page.getByRole('button',{name:'Revoke link'}).click();

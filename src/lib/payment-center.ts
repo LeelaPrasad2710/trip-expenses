@@ -1,14 +1,30 @@
 import type {Trip,Payment} from '../../shared/domain.mjs';
 import {download} from './reports';
+import {cloud} from './auth';
+import {paymentUrl} from '../../shared/trip-extras.mjs';
+import {upiPaymentPage,upiShareDetails} from '../../shared/upi-payment.mjs';
+import {money} from '../../shared/domain.mjs';
 export type Mode='hybrid'|'centralized'|'individual';
 export type Route={from:string;to:string;amount:number};
 export type Request=Route&{id:string;paid:number;submitted:number;remaining:number;available:number;status:string;lastPaidDate?:string;canSubmit:boolean};
-export type Round={id:string;type:'advance'|'final';title:string;due:string;createdAt:string;createdBy:string;closedAt?:string;stale:boolean;requests:Request[]};
+export type Round={id:string;type:'advance'|'final'|'balance';title:string;due:string;createdAt:string;createdBy:string;closedAt?:string;stale:boolean;requests:Request[]};
 export type Tx=Route&{batchId?:string;batchTotal?:number;actualPayer?:string;id:string;requestId?:string;kind:'advance'|'settlement'|'refund';date:string;method:string;status:'submitted'|'confirmed'|'rejected'|'corrected';reference?:string;submittedAt:string;submittedBy:string;reviewedAt?:string;reviewedBy?:string;reason?:string;hasProof:boolean;canReadProof:boolean;canReview:boolean;canCorrect?:boolean;correctedAt?:string;correctedBy?:string};
 export type Legacy=Payment&{hasProof:boolean;canReadProof:boolean;canReview:boolean;canSubmitProof:boolean;fundLink?:{kind:string;paymentId?:string}};
 export type MemberBalance={member:string;budget:number;share:number;paid:number;advancePaid:number;advanceReceived:number;sent:number;received:number;balance:number;settlementStatus:string};
 export type Center={rev:number;mode:Mode;handler:string;self:string|null;manager:boolean;writable:boolean;fingerprint:string;balances:MemberBalance[];suggestions:Route[];rounds:Round[];transactions:Tx[];legacyFunds:Legacy[];legacyPayments:Legacy[];pendingCount:number;unreviewedLegacy:number;settled:boolean;spent:number;proofLimit:number};
-export const paymentPage=(tripId:string,roundId?:string)=>location.origin+'/?'+new URLSearchParams({payment:tripId,...(roundId?{round:roundId}:{})}).toString();
+export const paymentPage=(tripId:string,roundId?:string)=>paymentUrl(tripId,roundId,location.origin,cloud,import.meta.env.VITE_PUBLIC_APP_ORIGIN);
+export const livePaymentTracking=cloud;
+export const demoPaymentNotice=cloud?'':'DEMO / TEST DATA — do not make a real payment.\n\n';
+export function payableLink(trip:Trip,to:string,amount:number,upi?:string){
+ return upiShareDetails(upi,to,amount,trip.name,trip.currency)?.link||'';
+}
+export function paymentWebLink(trip:Trip,to:string,amount:number,upi?:string){
+ if(!upi||!payableLink(trip,to,amount,upi))return '';
+ try{return upiPaymentPage(new URL(paymentPage(trip.id)).origin,upi,to,amount)}catch{return ''}
+}
+export function paymentInstructions(trip:Trip,to:string,amount:number,upi?:string){
+ return upiShareDetails(upi,to,amount,trip.name,trip.currency)?.text||'Pay '+money(amount,trip.currency)+' to '+to+' directly. '+(trip.currency==='INR'?'The recipient has not shared a usable UPI ID.':'UPI is available for INR only.');
+}
 export const dateTime=(s:string)=>new Date(s).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'});
 export const txName=(kind:Tx['kind'])=>kind==='advance'?'Advance':kind==='refund'?'Refund / reimbursement':'Settlement';
 const values=(s:Center,t:Trip,member?:string)=>{
